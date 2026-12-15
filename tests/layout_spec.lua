@@ -13,6 +13,7 @@ local function reset()
   end
   view.state = {}
   view.level = nil
+  view.layout = nil
 end
 
 --- Run `fn` with the editor `cols` wide, then restore it.
@@ -45,9 +46,8 @@ local function show(extra)
     vim.tbl_extend("force", {
       name = "eunoe://test/" .. tostring(math.random(1e9)),
       truncate = { chars = 300, open_latest = false },
-      wrap = 80,
-      width = nil,
-      zoom = 0.9,
+      layout = "right",
+      layouts = require("eunoe.config").defaults.view,
       hints = true,
       focus = true,
       handlers = { close = view.close, reload = function() end },
@@ -275,7 +275,7 @@ return {
       vim.opt.rtp:remove(tmp)
     end)
   end,
-  ["open: a short newest reply ends at the bottom, a long one starts at the top"] = function()
+  ["open: the end of the newest reply is at the bottom, a long one too"] = function()
     with_columns(200, function()
       local many = {}
       for i = 1, 15 do
@@ -311,8 +311,12 @@ return {
         focus = true,
         handlers = { close = view.close, reload = function() end },
       })
-      h.eq(vim.api.nvim_get_current_line(), "15 · Agent")
-      h.eq(vim.fn.line("w0"), vim.fn.line("."), "a long reply starts at the top")
+      local ends = vim.api.nvim_win_call(win, function()
+        return { bottom = vim.fn.line("w$"), last = vim.fn.line("$") }
+      end)
+      h.eq(ends.bottom, ends.last, "a long reply: its end is at the bottom")
+      h.truthy(vim.fn.line("w0") > 1, "its beginning is above the window")
+      h.truthy(vim.api.nvim_win_get_cursor(win)[1] >= vim.fn.line("w0"), "the cursor is on screen")
     end)
   end,
   ["auto_open: opens for a parent agent, the cursor stays; quiet otherwise"] = function()
@@ -387,5 +391,143 @@ return {
     if not ok then
       error(err, 0)
     end
+  end,
+  ["layout: top by default, full width, as tall as view.top.height"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      h.eq(view.state[buf].layout, "top")
+      h.eq(vim.api.nvim_win_get_width(win), 200)
+      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.4))
+      h.eq(vim.wo[win].winfixheight, true)
+      h.eq(vim.wo[win].winfixwidth, false)
+      h.eq(view.state[buf].box_width, 197, "the boxes take the full width, less the left column")
+    end)
+  end,
+  ["gl: switches the layout; the place, the folds and the buffer stay"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      vim.api.nvim_win_set_cursor(win, { 7, 0 })
+      local section = view.state[buf].rendered.line_info[7].section
+      view.toggle_layout(win)
+      local new, same_buf = view.current()
+      h.truthy(new and new ~= win, "a new window")
+      h.eq(same_buf, buf, "the same buffer")
+      h.eq(view.state[buf].layout, "right")
+      h.eq(vim.api.nvim_win_get_width(new), 83, "the column, as wide as the text")
+      h.eq(vim.wo[new].winfixwidth, true)
+      h.eq(#vim.api.nvim_tabpage_list_wins(0), 2, "the old window is closed")
+      local at = view.state[buf].rendered.line_info[vim.api.nvim_win_get_cursor(new)[1]]
+      h.eq(at.section, section, "the cursor stays in its message")
+      view.toggle_layout(new)
+      local back = view.current()
+      h.eq(view.state[buf].layout, "top")
+      h.eq(vim.api.nvim_win_get_height(back), view.split_height(0.4))
+      h.eq(#vim.api.nvim_tabpage_list_wins(0), 2)
+    end)
+  end,
+  ["gl: the focus stays where it was; in the split it stays in the split"] = function()
+    with_columns(200, function()
+      local win = show({ layout = "top", focus = false })
+      local prompt = vim.api.nvim_get_current_win()
+      view.set_layout(win, "right")
+      h.eq(vim.api.nvim_get_current_win(), prompt, "from the prompt, the focus stays there")
+      vim.api.nvim_set_current_win((view.current()))
+      view.toggle_layout()
+      h.eq(vim.api.nvim_get_current_win(), view.current(), "from the split, it stays in the split")
+    end)
+  end,
+  ["zoom: in the top layout it's the height, the width stays"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      local normal = vim.api.nvim_win_get_height(win)
+      view.toggle_zoom(win)
+      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.9))
+      h.eq(vim.api.nvim_win_get_width(win), 200)
+      h.eq(view.status(buf).zoomed, true)
+      view.toggle_zoom(win)
+      h.eq(vim.api.nvim_win_get_height(win), normal, "back to the height before")
+    end)
+  end,
+  ["zoom: resizing the top split by hand ends it"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      view.toggle_zoom(win)
+      vim.api.nvim_win_set_height(win, 12)
+      settle()
+      h.eq(view.status(buf).zoomed, false)
+    end)
+  end,
+  ["layout: a new layout starts unzoomed"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      view.toggle_zoom(win)
+      view.set_layout(win, "right")
+      h.eq(view.status(buf).zoomed, false)
+      h.eq(vim.api.nvim_win_get_width((view.current())), 83)
+    end)
+  end,
+  ["hints: the layout in brackets, next to help; the first to go when narrow"] = function()
+    with_columns(200, function()
+      local win = show({ layout = "top" })
+      h.truthy(hint_text(win):find("gl layout%[top%]  g%? help $"), hint_text(win))
+      view.set_layout(win, "right")
+      local right = view.current()
+      vim.api.nvim_win_set_width(right, 120)
+      settle()
+      h.truthy(hint_text(right):find("gl layout%[right%]  g%? help $"), hint_text(right))
+      view.close()
+      win = show({ layout = "right" })
+      vim.api.nvim_win_set_width(win, 40)
+      settle()
+      local text = hint_text(win)
+      h.truthy(not text:find("layout", 1, true), "dropped: " .. text)
+      h.truthy(text:find("g? help", 1, true), text)
+      h.truthy(vim.fn.strdisplaywidth(text) <= 40, text)
+    end)
+  end,
+  ["eunoe.layout(): reads and switches the open split's layout"] = function()
+    with_columns(200, function()
+      local eunoe = require("eunoe")
+      show({ layout = "top" })
+      h.eq(eunoe.layout(), "top")
+      h.eq(eunoe.layout("right"), "right")
+      h.eq(view.state[vim.api.nvim_win_get_buf((view.current()))].layout, "right")
+      local ok, err = pcall(eunoe.layout, "middle")
+      h.eq(ok, false)
+      h.truthy(err:find('expected "top" or "right"', 1, true), err)
+    end)
+  end,
+  ["open: the end of the conversation is at the bottom, whatever scrolloff"] = function()
+    with_columns(200, function()
+      local words = {}
+      for i = 1, 8 do
+        words[i] = "line " .. i
+      end
+      local turns = {
+        { n = 1, prompt = "first", reply = "short" },
+        { n = 2, prompt = "latest", reply = table.concat(words, "\n\n") },
+      }
+      local old = vim.o.scrolloff
+      for _, so in ipairs({ 0, 5, 999 }) do
+        vim.o.scrolloff = so
+        local win = view.show(
+          turns,
+          vim.tbl_extend("force", {
+            name = "eunoe://test/scrolloff" .. so,
+            truncate = false,
+            layout = "top",
+            layouts = { right = {}, top = { height = 20, wrap = false, zoom = 0.9 } },
+            focus = true,
+            handlers = { close = view.close, reload = function() end },
+          }, {})
+        )
+        local ends = vim.api.nvim_win_call(win, function()
+          return { bottom = vim.fn.line("w$"), last = vim.fn.line("$") }
+        end)
+        h.eq(ends.bottom, ends.last, "scrolloff " .. so .. ": the last line is on screen at the bottom")
+        view.close()
+      end
+      vim.o.scrolloff = old
+    end)
   end,
 }

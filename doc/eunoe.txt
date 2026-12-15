@@ -99,25 +99,39 @@ Markdown plugins. Its name is `eunoe://<reader>/<session id>`.
 Before the first prompt of a session there is no transcript yet, and the
 split says "No conversation yet".
 
-The split is as wide as the text: |eunoe-config-wrap| plus the box's left
-side and a margin, 83 columns by default (|eunoe-config-view| `width`).
-When you resize it, the text is wrapped again to fit, and never wider
-than `view.wrap`.
+The split opens across the top of the editor, full width, like Claude
+Code's own output: `view.top.height` rows (40% by default). Resize it and
+the text is wrapped again to fit. The other layout is a column at the
+right, as wide as the text: |eunoe-config-right|. |eunoe-layout|
+switches between them.
 
                                                                   *eunoe-zoom*
 Code blocks and tables aren't wrapped, so a long code line may not fit.
-`gz` zooms the split to 90% of the editor's width (`view.zoom`), and back
-to the width it had. Prose still wraps at `view.wrap`, and the boxes grow
-to the widest line. Resizing the split by hand ends the zoom.
+`gz` zooms the split to 90% of the editor's size along its layout's axis:
+the width in the "right" layout (`view.right.zoom`), the height in the
+"top" layout (`view.top.zoom`). Then it's back to the size it had. Prose
+still wraps at the layout's `wrap`, and the boxes grow to the widest line.
+Resizing the split by hand ends the zoom.
+
+                                                                *eunoe-layout*
+`gl` switches the split between its two layouts, and back:
+
+  `top`     A band across the top of the editor, full width (the default).
+  `right`   A column at the right of the editor, as wide as the text.
+
+The split opens in `view.layout`. After you switch, it keeps the layout
+you chose, with its place, mode and folds, for the rest of the session.
+Switching from the command line or Lua: |:Eunoe-layout|, |eunoe.layout()|.
 
                                                                  *eunoe-hints*
 The line at the top of the split lists its keys, with the current mode and
 the zoom highlighted. It is the window's 'winbar', so it stays in place
 when you scroll: >
-   o one-line  O expanded  gz zoom  ]] [[ turns  > quote  q close  g? help
+   o one-line  O expanded  gz zoom  ]] [[ turns  gl layout[top]  g? help
 <
-Hints that don't fit are left out from the end; `g?` always shows. Set
-`view.hints = false` to turn the line off.
+The layout, in brackets, is at the right end next to `g?`. It's the first
+to go when the window is narrow. Hints that don't fit are left out from
+the end; `g?` always shows. Set `view.hints = false` to turn the line off.
 
 When you're done with the prompt, `:wq` as usual: the split closes with it
 and Neovim exits (|eunoe-config-view| `auto_close`).
@@ -131,6 +145,7 @@ Keys in the split (buffer-local, see |eunoe-config-keys|):
   `o`         One line per message, and back (|eunoe-modes|).
   `O`         Everything open, and back.
   `gz`        Zoom the split, and back (|eunoe-zoom|).
+  `gl`        Switch the layout, top or right (|eunoe-layout|).
   `g?`        This list.
   `q`         Close the split.
   `>`         Visual mode: quote the selection into the prompt
@@ -241,6 +256,12 @@ quoted line is sent again.
                         (|eunoe-modes|), opening the split if it is closed.
                         Without {mode}, show the current mode.
 
+                                                             *:Eunoe-layout*
+:Eunoe layout [{layout}]
+                        Switch to `top` or `right` (|eunoe-layout|),
+                        opening the split if it is closed. Without
+                        {layout}, show the current layout.
+
 :checkhealth eunoe      Check Neovim, the options, the process lookup, the
                         readers and the current session (|eunoe-health|).
 
@@ -270,13 +291,21 @@ The defaults: >lua
   require("eunoe").setup({
     turns = nil,
     view = {
-      width = nil,
-      zoom = 0.9,
+      layout = "top",
+      right = {
+        width = nil,
+        zoom = 0.9,
+        wrap = 80,
+      },
+      top = {
+        height = 0.4,
+        zoom = 0.9,
+        wrap = false,
+      },
       focus = false,
       auto_open = false,
       auto_close = true,
       hints = true,
-      wrap = 80,
       style = "box",
       bar = "▎",
       mode = "default",
@@ -291,6 +320,7 @@ The defaults: >lua
       expanded = "O",
       cycle = false,
       zoom = "gz",
+      layout = "gl",
       help = "g?",
     },
     truncate = {
@@ -320,16 +350,40 @@ turns ~
     adds the rendering.
 
                                                            *eunoe-config-view*
-view.width ~
-    Width of the split: a fraction of the editor's columns (below 1) or a
-    number of columns. `nil` fits the text: `view.wrap` plus 3 columns
-    (the box's left side and a margin), or 40% when `view.wrap` is
-    `false`. At most the editor's width minus 20 columns.
+view.layout ~
+    Where the split opens: `"top"` (across the top, full width) or
+    `"right"` (a column at the right) (|eunoe-layout|). After you switch
+    with `gl`, the split keeps the layout you chose.
 
-view.zoom ~
-    Width of the zoomed split (|eunoe-zoom|): a fraction of the editor's
-    columns (below 1) or a number of columns. At least 10 columns are left
-    for the other windows, so you can see they are still there.
+                                                           *eunoe-config-wrap*
+                                                          *eunoe-config-right*
+view.right ~
+    Settings of the `"right"` layout.
+
+    `width`         Width of the split: a fraction of the editor's columns
+                    (below 1) or a number of columns. `nil` fits the text:
+                    `wrap` plus 3 columns (the box's left side and a
+                    margin), or 40% when `wrap` is `false`. At most the
+                    editor's width minus 20 columns.
+    `zoom`          Width of the zoomed split (|eunoe-zoom|): a fraction of
+                    the editor's columns (below 1) or a number of columns.
+                    At least 10 columns are left for the other windows.
+    `wrap`          Break lines longer than this many characters into
+                    several lines (|eunoe-wrap|), or at the window's width
+                    if it is narrower. `false` keeps lines as they are. At
+                    least 20.
+
+                                                            *eunoe-config-top*
+view.top ~
+    Settings of the `"top"` layout, a band across the top of the editor.
+
+    `height`        Height of the split: a fraction of the editor's rows
+                    (below 1) or a number of rows. At least 5 rows, and 5
+                    are left for the other windows.
+    `zoom`          Height of the zoomed split (|eunoe-zoom|): a fraction of
+                    the editor's rows (below 1) or a number of rows.
+    `wrap`          As in `right`, but `false` by default: the text uses the
+                    whole width, as in Claude Code.
 
 view.focus ~
     Move the cursor into the split when it opens. Off by default: the
@@ -370,19 +424,14 @@ view.mode ~
     The mode the split opens in: `"default"`, `"oneline"` or `"expanded"`
     (|eunoe-modes|). After you switch, the split keeps your mode.
 
-                                                           *eunoe-config-wrap*
-view.wrap ~
-    Break lines longer than this many characters into several lines
-    (|eunoe-wrap|), or at the window's width if it is narrower. `false`
-    keeps lines as they are. At least 20.
-
                                                            *eunoe-config-keys*
 keys ~
     Keys in the split, buffer-local: `close`, `next_turn`, `prev_turn`,
     `reload`, `quote` (Visual mode), for the modes (|eunoe-modes|)
     `oneline`, `expanded` and `cycle` (unset by default), `zoom`
-    (|eunoe-zoom|) and `help` (|eunoe-keys|). `false` leaves a key
-    unmapped. The hint line (|eunoe-hints|) shows your keys.
+    (|eunoe-zoom|), `layout` (|eunoe-layout|) and `help` (|eunoe-keys|).
+    `false` leaves a key unmapped. The hint line (|eunoe-hints|) shows your
+    keys.
 
                                                        *eunoe-config-truncate*
 truncate ~
@@ -466,6 +515,12 @@ eunoe.auto_open()
 eunoe.zoom()
     Zoom the split, and back (|eunoe-zoom|), opening it zoomed if it is
     closed.
+
+                                                              *eunoe.layout()*
+eunoe.layout({layout})
+    Switch to `"top"` or `"right"` (|eunoe-layout|), opening the split if
+    it is closed. Without {layout}, return the current layout (or, when
+    the split is closed, the one it will open in).
 
                                                               *eunoe.status()*
 eunoe.status()

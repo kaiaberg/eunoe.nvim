@@ -44,8 +44,8 @@ local function setup(lines, row, turns, wrap)
   local win, buf = view.show(turns, {
     name = "eunoe://test/quote" .. math.random(1e9),
     truncate = false,
-    wrap = wrap,
-    width = 60,
+    layout = "right",
+    layouts = { right = { wrap = wrap, width = 60 } },
     focus = true,
     handlers = { close = view.close, reload = function() end },
   })
@@ -165,7 +165,8 @@ return {
     local _, buf = view.show(TURNS, {
       name = "eunoe://test/keys",
       truncate = false,
-      width = 60,
+      layout = "right",
+      layouts = { right = { width = 60 } },
       focus = true,
       handlers = { close = view.close, reload = function() end },
       keys = { close = "Q", quote = false },

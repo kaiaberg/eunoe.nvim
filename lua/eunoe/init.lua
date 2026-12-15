@@ -133,9 +133,7 @@ function M.open(opts)
       name = ("eunoe://%s/%s"):format(s.reader, s.id),
       total = total,
       truncate = o.truncate,
-      wrap = o.view.wrap,
-      width = o.view.width,
-      zoom = o.view.zoom,
+      layouts = { top = o.view.top, right = o.view.right },
       hints = o.view.hints,
       focus = opts.focus == nil and o.view.focus or opts.focus,
       auto_close = o.view.auto_close,
@@ -201,7 +199,7 @@ function M.mode(name)
   return name
 end
 
---- Zoom the split to `view.zoom` (for long code lines), or back. Opens
+--- Zoom the split to its layout's `zoom` (for long code lines), or back. Opens
 --- the split if it's closed, zoomed.
 function M.zoom()
   local view = require("eunoe.view")
@@ -211,6 +209,29 @@ function M.zoom()
     view.zoom_next = true
     M.open()
   end
+end
+
+--- The split's layout, or switch it: "top" (full width, above the editor)
+--- or "right" (a column beside it). Switching opens the split if it's
+--- closed.
+---@param name string?
+---@return string layout The layout (after switching).
+function M.layout(name)
+  local view = require("eunoe.view")
+  local win, buf = view.current()
+  if name == nil then
+    return buf and view.state[buf].layout or config.options.view.layout
+  end
+  if not view.LAYOUTS[name] then
+    error(('eunoe.layout(): expected "top" or "right", got %s'):format(vim.inspect(name)), 2)
+  end
+  if win then
+    view.set_layout(win, name)
+  else
+    view.layout = name
+    M.open()
+  end
+  return name
 end
 
 --- Status data of the eunoe split in this tab page, for status lines:

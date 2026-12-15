@@ -4,6 +4,7 @@ end
 vim.g.loaded_eunoe = true
 
 local MODES = { "default", "oneline", "expanded" }
+local LAYOUTS = { "top", "right" }
 
 local subcommands = {
   all = function()
@@ -11,6 +12,15 @@ local subcommands = {
   end,
   zoom = function()
     require("eunoe").zoom()
+  end,
+  layout = function(name)
+    if not name then
+      return vim.notify("eunoe: layout " .. require("eunoe").layout())
+    end
+    if not vim.tbl_contains(LAYOUTS, name) then
+      return vim.notify(("eunoe: unknown layout %q (top, right)"):format(name), vim.log.levels.ERROR)
+    end
+    require("eunoe").layout(name)
   end,
   mode = function(name)
     if not name then
@@ -39,7 +49,8 @@ end, {
   complete = function(lead, line)
     local words = vim.split(line, "%s+", { trimempty = true })
     local done = #words - (lead == "" and 0 or 1) -- words before the one being typed
-    local choices = done == 1 and vim.tbl_keys(subcommands) or (done == 2 and words[2] == "mode" and MODES) or {}
+    local values = { mode = MODES, layout = LAYOUTS }
+    local choices = done == 1 and vim.tbl_keys(subcommands) or (done == 2 and values[words[2]]) or {}
     table.sort(choices)
     return vim.tbl_filter(function(s)
       return s:find(lead, 1, true) == 1

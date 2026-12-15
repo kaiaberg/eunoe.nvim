@@ -81,7 +81,7 @@ return {
   ["validate: defaults and partial options are fine"] = function()
     h.eq(config.validate({}), {})
     h.eq(config.validate(vim.deepcopy(config.defaults)), {})
-    h.eq(config.validate({ truncate = false, view = { wrap = false }, keys = { quote = false } }), {})
+    h.eq(config.validate({ truncate = false, view = { right = { wrap = false } }, keys = { quote = false } }), {})
     h.eq(config.validate({ heading = { icons = false, pad = false } }), {})
     h.eq(config.validate({ heading = { icons = { agent = "A" } } }), {})
     h.eq(config.validate({ heading = { number = "{n} of {total}" } }), {})
@@ -97,14 +97,23 @@ return {
     h.eq(config.options.heading.number, "#{n}/{total}", "the rest keeps its defaults")
     config.setup({})
   end,
-  ["validate: wrong types and unknown names"] = function()
-    h.eq(config.validate({ turns = 0, view = { wrap = 10, size = 3 }, trunacte = {}, keys = { quote = 1 } }), {
-      "keys.quote: expected a key (string) or false, got 1",
-      "trunacte: unknown option",
-      "turns: expected nil or a positive whole number, got 0",
-      "view.size: unknown option",
-      "view.wrap: expected false or a number of columns (20 or more), got 10",
+  ["validate: the layouts"] = function()
+    h.eq(config.validate({ view = { layout = "side", top = { height = 0 } } }), {
+      'view.layout: expected "top" or "right", got "side"',
+      "view.top.height: expected a fraction below 1 or a number of rows, got 0",
     })
+  end,
+  ["validate: wrong types and unknown names"] = function()
+    h.eq(
+      config.validate({ turns = 0, view = { right = { wrap = 10 }, size = 3 }, trunacte = {}, keys = { quote = 1 } }),
+      {
+        "keys.quote: expected a key (string) or false, got 1",
+        "trunacte: unknown option",
+        "turns: expected nil or a positive whole number, got 0",
+        "view.right.wrap: expected false or a number of columns (20 or more), got 10",
+        "view.size: unknown option",
+      }
+    )
     h.eq(config.validate({ truncate = 5, view = false }), {
       "truncate: expected a table or false, got 5",
       "view: expected a table, got false",

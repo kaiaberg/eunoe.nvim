@@ -131,6 +131,7 @@ from it, and use your Markdown plugins.
 | `o` | [One line per message](#modes-one-line-per-message-everything-open), and back |
 | `O` | Everything open, and back |
 | `gz` | Zoom the split to 90% of the screen, for long code lines, and back |
+| `gl` | Switch the [layout](#layouts): across the top, or a column at the right |
 | `R` | Reload, e.g. after the agent wrote more |
 | `q` | Close |
 | `g?` | These keys in `:help` |
@@ -139,10 +140,15 @@ A line at the top of the split lists these keys, with the current mode
 and zoom highlighted. It's the window's `'winbar'`, so it stays put when
 you scroll; `view = { hints = false }` turns it off.
 
-The split is as wide as the text: 80 columns (`view.wrap`) plus the box's
-side, 83 in all. Resize it and the text wraps again to fit. Code blocks
-and tables aren't wrapped; for a long code line, `gz` zooms the split
-while prose stays at 80 columns and the boxes grow to the widest line.
+## Layouts
+
+The split opens across the top of the editor, full width, like Claude
+Code's own output. `gl` switches to a column at the right instead, as wide
+as the text (80 columns, `view.right.wrap`, plus the box's side). Resize
+either one and the text wraps again to fit. Code blocks and tables aren't
+wrapped; for a long code line, `gz` zooms the split (its width in the
+column layout, its height in the top layout) while prose keeps its wrap
+and the boxes grow to the widest line.
 
 `:Eunoe` again closes the split. When you're done with the prompt,
 `:wq` as usual: the split closes with it and Neovim exits
@@ -182,7 +188,7 @@ indent, and quotes keep their `>`. Yanking with `y` copies these line
 breaks; quoting doesn't.
 
 Both are [configurable](#configuration): `truncate = false` and
-`view = { wrap = false }` turn them off.
+`view = { right = { wrap = false } }` turn them off.
 
 ## Modes: one line per message, everything open
 
@@ -216,7 +222,7 @@ Numbers and names are padded to the same width so the messages line up
 (`heading.pad`).
 
 Searching with `/` opens the messages that match. Lines are cut at
-`view.wrap` (80) characters or the window width. Expanded mode shows
+the layout's `wrap` (80 columns in the column layout) or the window width. Expanded mode shows
 everything, e.g. to read or search a whole session.
 
 ## Quoting into the prompt
@@ -248,6 +254,7 @@ quoted line is sent again.
 | `:Eunoe all` | Open the split with every turn, also when `turns` is set |
 | `:Eunoe mode [mode]` | Switch to `default`, `oneline` or `expanded`, or show the mode |
 | `:Eunoe zoom` | Zoom the split, and back |
+| `:Eunoe layout [layout]` | Switch to `top` or `right`, or show the layout |
 | `:checkhealth eunoe` | Check the setup and the current session |
 
 ## Mappings
@@ -272,11 +279,30 @@ require("eunoe").setup({
   -- :Eunoe all always shows all of them.
   turns = nil,
   view = {
-    -- Width of the split: a fraction of the editor's columns (< 1) or a
-    -- number of columns. nil fits the text: wrap + 3 (0.4 without wrap).
-    width = nil,
-    -- Width when zoomed (gz), for long code lines: a fraction or columns.
-    zoom = 0.9,
+    -- Where the split opens: "top" (across the top) or "right" (a column).
+    -- gl switches between them.
+    layout = "top",
+    -- The "right" layout: a column at the right of the editor.
+    right = {
+      -- Width: a fraction of the editor's columns (< 1) or a number of
+      -- columns. nil fits the text: wrap + 3 (0.4 without wrap).
+      width = nil,
+      -- Width when zoomed (gz), for long code lines: a fraction or columns.
+      zoom = 0.9,
+      -- Break lines longer than this at spaces (not in code blocks or
+      -- tables), so long paragraphs can be truncated too. false keeps
+      -- lines as they are.
+      wrap = 80,
+    },
+    -- The "top" layout: a band across the top of the editor, full width.
+    top = {
+      -- Height: a fraction of the editor's rows (< 1) or a number of rows.
+      height = 0.4,
+      -- Height when zoomed (gz): a fraction or rows.
+      zoom = 0.9,
+      -- As in right, but the text uses the full width by default.
+      wrap = false,
+    },
     -- Move the cursor into the split when it opens. By default it stays
     -- where it was, e.g. in the prompt.
     focus = false,
@@ -289,10 +315,6 @@ require("eunoe").setup({
     -- too, so Neovim exits and the agent gets your prompt. :close and
     -- :only don't count.
     auto_close = true,
-    -- Break lines longer than this at spaces (not in code blocks or
-    -- tables), so long paragraphs can be truncated too. false keeps
-    -- lines as they are.
-    wrap = 80,
     -- "box": a box around each message, open on the right. "bar": a bar
     -- next to each message instead.
     style = "box",
@@ -313,6 +335,7 @@ require("eunoe").setup({
     expanded = "O", -- everything open, and back
     cycle = false, -- the next mode, e.g. "<Tab>"
     zoom = "gz", -- zoom the split, and back
+    layout = "gl", -- switch the layout, top or right
     help = "g?", -- the keys in :help
   },
   -- Long prompts and replies show their beginning; the rest goes into a
@@ -404,6 +427,7 @@ eunoe.close()
 eunoe.toggle()
 eunoe.mode("oneline")     -- switch modes; eunoe.mode() returns the mode
 eunoe.zoom()              -- zoom the split, and back
+eunoe.layout("right")     -- switch the layout; eunoe.layout() returns it
 
 -- The current session's turns, oldest first, for pickers and other
 -- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" }.

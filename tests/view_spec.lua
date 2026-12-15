@@ -26,17 +26,26 @@ local function reset()
   view.level = nil
 end
 
+-- These tests are about the "right" layout: `wrap` and `width` in `extra`
+-- are its options.
 local function show(turns, extra)
-  return view.show(
-    turns,
-    vim.tbl_extend("force", {
-      name = "eunoe://test/" .. tostring(math.random(1e9)),
-      truncate = { chars = 100, open_latest = true },
-      width = 60,
-      focus = true,
-      handlers = { close = view.close, reload = function() end },
-    }, extra or {})
-  )
+  local opts = vim.tbl_extend("force", {
+    name = "eunoe://test/" .. tostring(math.random(1e9)),
+    truncate = { chars = 100, open_latest = true },
+    focus = true,
+    handlers = { close = view.close, reload = function() end },
+  }, extra or {})
+  local right = { width = 60, wrap = false, zoom = 0.9 }
+  if opts.wrap ~= nil then
+    right.wrap = opts.wrap
+  end
+  if opts.width ~= nil then
+    right.width = opts.width
+  end
+  opts.wrap, opts.width = nil, nil
+  opts.layout = "right"
+  opts.layouts = { right = right, top = { height = 0.4, wrap = false, zoom = 0.9 } }
+  return view.show(turns, opts)
 end
 
 local TURNS = {

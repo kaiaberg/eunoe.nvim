@@ -7,14 +7,39 @@ M.defaults = {
   --- `:Eunoe all` always shows all of them.
   turns = nil,
   view = {
-    --- Width of the split: a fraction of the editor's columns (< 1) or a
-    --- number of columns. nil fits the text: `wrap` plus the left column
-    --- and a margin (0.4 when `wrap` is false).
-    width = nil,
-    --- Width of the split when zoomed (`gz`), for long code lines: a
-    --- fraction of the editor's columns (< 1) or a number of columns.
-    --- Prose still wraps at `wrap`.
-    zoom = 0.9,
+    --- Where the split opens: "top" (full width, above the editor) or
+    --- "right" (a column beside the editor). `gl` switches between them;
+    --- after that the split keeps the layout you chose.
+    layout = "top",
+    --- Settings of the "right" layout.
+    right = {
+      --- Width of the split: a fraction of the editor's columns (< 1) or
+      --- a number of columns. nil fits the text: `wrap` plus the left
+      --- column and a margin (40% when `wrap` is false).
+      width = nil,
+      --- Width of the split when zoomed (`gz`), for long code lines: a
+      --- fraction of the editor's columns (< 1) or a number of columns.
+      --- Prose still wraps at `wrap`.
+      zoom = 0.9,
+      --- Break lines longer than this many characters into several lines
+      --- (at spaces; not in code blocks or tables), so long paragraphs
+      --- can be truncated too. `false` keeps lines as they are. Copying
+      --- with `y` gets the extra line breaks; quoting uses the original
+      --- text.
+      wrap = 80,
+    },
+    --- Settings of the "top" layout.
+    top = {
+      --- Height of the split: a fraction of the editor's rows (< 1) or a
+      --- number of rows.
+      height = 0.4,
+      --- Height of the split when zoomed (`gz`): a fraction of the
+      --- editor's rows (< 1) or a number of rows.
+      zoom = 0.9,
+      --- As in "right", but the text uses the full width by default,
+      --- like Claude Code does. A number still limits the line length.
+      wrap = false,
+    },
     --- Open the split when Neovim starts from an agent (`Ctrl+G` in
     --- Claude Code). Quiet when there's no agent; the cursor stays in the
     --- file you edit.
@@ -29,11 +54,6 @@ M.defaults = {
     --- closes). Without it, `:wq` in the `Ctrl+G` editor leaves Neovim
     --- running with only the split, and the agent keeps waiting.
     auto_close = true,
-    --- Break lines longer than this many characters into several lines (at
-    --- spaces; not in code blocks or tables), so long paragraphs can be
-    --- truncated too. `false` keeps lines as they are. Copying with `y`
-    --- gets the extra line breaks; quoting uses the original text.
-    wrap = 80,
     --- "box": a box around each message, in the speaker's color.
     --- "bar": a colored bar next to each message instead.
     style = "box",
@@ -86,8 +106,10 @@ M.defaults = {
     --- The next mode: one-line → default → expanded. Unset by default;
     --- e.g. "<Tab>".
     cycle = false,
-    --- Zoom the split to `view.zoom`, and back.
+    --- Zoom the split (`view.right.zoom` or `view.top.zoom`), and back.
     zoom = "gz",
+    --- Switch the split between the layouts (`view.layout`).
+    layout = "gl",
     --- The keys in `:help`.
     help = "g?",
   },
@@ -95,7 +117,7 @@ M.defaults = {
   --- closed fold. `false` turns truncation off.
   truncate = {
     --- Characters to show before folding the rest. The cut lands at the
-    --- end of a line (see `view.wrap`), and never inside a fenced code
+    --- end of a line (see the layout's `wrap`), and never inside a fenced code
     --- block.
     chars = 800,
     --- Separate limits for prompts and replies; nil uses `chars`.
@@ -139,12 +161,35 @@ local SCHEMA = {
   end, "nil or a positive whole number"),
   view = {
     fields = {
-      width = opt(function(v)
-        return v == nil or (type(v) == "number" and v > 0)
-      end, "nil, a fraction below 1 or a number of columns"),
-      zoom = opt(function(v)
-        return type(v) == "number" and v > 0
-      end, "a fraction below 1 or a number of columns"),
+      layout = opt(function(v)
+        return v == "top" or v == "right"
+      end, '"top" or "right"'),
+      right = {
+        fields = {
+          width = opt(function(v)
+            return v == nil or (type(v) == "number" and v > 0)
+          end, "nil, a fraction below 1 or a number of columns"),
+          zoom = opt(function(v)
+            return type(v) == "number" and v > 0
+          end, "a fraction below 1 or a number of columns"),
+          wrap = opt(function(v)
+            return v == false or (whole(v) and v >= 20)
+          end, "false or a number of columns (20 or more)"),
+        },
+      },
+      top = {
+        fields = {
+          height = opt(function(v)
+            return type(v) == "number" and v > 0
+          end, "a fraction below 1 or a number of rows"),
+          zoom = opt(function(v)
+            return type(v) == "number" and v > 0
+          end, "a fraction below 1 or a number of rows"),
+          wrap = opt(function(v)
+            return v == false or (whole(v) and v >= 20)
+          end, "false or a number of columns (20 or more)"),
+        },
+      },
       auto_open = BOOL,
       hints = BOOL,
       focus = BOOL,
@@ -158,9 +203,6 @@ local SCHEMA = {
       bar = opt(function(v)
         return v == false or (type(v) == "string" and vim.fn.strdisplaywidth(v) <= 2)
       end, "false or a string of 1 or 2 columns"),
-      wrap = opt(function(v)
-        return v == false or (whole(v) and v >= 20)
-      end, "false or a number of columns (20 or more)"),
     },
   },
   keys = {
@@ -174,6 +216,7 @@ local SCHEMA = {
       expanded = KEY,
       cycle = KEY,
       zoom = KEY,
+      layout = KEY,
       help = KEY,
     },
   },
