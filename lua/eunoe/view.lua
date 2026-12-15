@@ -312,13 +312,6 @@ function M.render(turns, opts)
     end
     section(turn, "reply", reply, latest, not turn.prompt and turn.time or nil)
   end
-  -- Drop the trailing blank line.
-  if lines[#lines] == "" then
-    lines[#lines] = nil
-  end
-  for _, hd in ipairs(out.headings) do
-    hd.last = math.min(hd.last, #lines)
-  end
   return out
 end
 
@@ -782,16 +775,13 @@ function M.decorate(buf, rendered, speakers, deco)
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = chunks, virt_text_pos = "eol", priority = 200 })
       -- ╰──────  over the blank line after the message, or below the last one.
       local bottom = string.rep("─", width)
+      -- The blank line after each message, the last one included, so the
+      -- border is always a buffer row: `G` and the window bottom show it.
       if is_separator(rendered, h, h.last) then
         vim.api.nvim_buf_set_extmark(buf, ns, h.last - 1, 0, {
           virt_text = { { bottom, sp.hl } },
           virt_text_pos = "overlay",
           priority = 200,
-        })
-      elseif i == #rendered.headings then
-        vim.api.nvim_buf_set_extmark(buf, ns, h.last - 1, 0, {
-          virt_lines = { { { "╰─" .. bottom, sp.hl } } },
-          virt_lines_leftcol = true,
         })
       end
     elseif clock then

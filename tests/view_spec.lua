@@ -93,10 +93,10 @@ return {
   end,
   ["render: headings, blank lines, no fold without truncation"] = function()
     local r = view.render({ { n = 1, prompt = "Hi", reply = "Hello\nthere" } }, { truncate = false })
-    h.eq(r.lines, { "1 · You", "Hi", "", "1 · Agent", "Hello", "there" })
+    h.eq(r.lines, { "1 · You", "Hi", "", "1 · Agent", "Hello", "there", "" })
     h.eq(r.headings, {
       { line = 1, turn = 1, role = "prompt", last = 3, section = 1 },
-      { line = 4, turn = 1, role = "reply", last = 6, section = 2 },
+      { line = 4, turn = 1, role = "reply", last = 7, section = 2 },
     })
     h.eq(r.folds, {})
     h.eq(
@@ -125,6 +125,7 @@ return {
       "_(no reply)_",
       "",
       "_(interrupted)_",
+      "",
     })
     h.eq(view.render({}, { truncate = false }).lines, { "_No conversation yet._" })
   end,
@@ -189,7 +190,7 @@ return {
       agent = "Bot",
       speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent", icon = false } },
     })
-    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "1 · You", "Hi", "", "1 · Bot", "Hello" })
+    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "1 · You", "Hi", "", "1 · Bot", "Hello", "" })
     local marks = vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })
     local got = vim.tbl_map(function(m)
       local d = m[4]
@@ -298,17 +299,28 @@ return {
       return out
     end
     -- 1 · You / Hi / (sep) / 1 · Agent / Hello / there / (sep) / 2 · You / More / (sep) / 2 · Agent / Yes
-    h.eq(
-      column(),
-      { "╭─", "│ ", "╰─", "╭─", "│ ", "│ ", "╰─", "╭─", "│ ", "╰─", "╭─", "│ " }
-    )
+    h.eq(column(), {
+      "╭─",
+      "│ ",
+      "╰─",
+      "╭─",
+      "│ ",
+      "│ ",
+      "╰─",
+      "╭─",
+      "│ ",
+      "╰─",
+      "╭─",
+      "│ ",
+      "╰─",
+    })
     h.eq({ view.left_column(win, 5, 1) }, { "│ ", "EunoeAgent" }, "wrapped rows too")
     h.eq((view.left_column(win, 12, -1)), "  ", "virtual lines")
     vim.cmd("normal o")
     h.eq((view.left_column(win, 1, 0)), "▎ ", "one-line rows get the bar")
     vim.cmd("normal o")
     show(turns, { style = "bar", bar = "▎" })
-    h.eq(column(), { "▎ ", "▎ ", "  ", "▎ ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  ", "▎ ", "▎ " })
+    h.eq(column(), { "▎ ", "▎ ", "  ", "▎ ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  " })
     show(turns, { style = "bar", bar = false })
     h.eq((view.left_column(win, 1, 0)), "", "no bar, no column")
     reset()
@@ -341,7 +353,7 @@ return {
     h.eq(1 + vim.fn.strdisplaywidth(lines[1]) + 1 + vim.fn.strdisplaywidth(top[2]), 41)
     h.eq(by_row[2][1], { "overlay", string.rep("─", 41) }, "bottom border over the separator")
     local last = by_row[#lines - 1]
-    h.eq(last[#last], { "virt_lines", "╰─" .. string.rep("─", 41) }, "below the last message")
+    h.eq(last[#last], { "overlay", string.rep("─", 41) }, "over the blank line after the last message")
     -- In one-line mode the time moves into the row.
     local st = view.state[buf]
     local row = table.concat(vim.tbl_map(function(c)
