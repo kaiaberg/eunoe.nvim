@@ -48,8 +48,10 @@ M.defaults = {
   --- What the message headings show: `38 · <icon> Claude`, with the
   --- time on the right.
   heading = {
-    --- The turn number.
-    number = true,
+    --- The turn number, as a format string: `{n}` is this turn's number,
+    --- `{total}` the turns in the session, e.g. "{n} out of {total}".
+    --- `true` is "{n}", `false` hides the number.
+    number = "#{n}/{total}",
     --- The `·` after the number.
     separator = true,
     --- Icons before the names (Nerd Font glyphs). `false` turns them off,
@@ -119,6 +121,9 @@ end, "true or false")
 local LIMIT = opt(function(v)
   return v == nil or whole(v)
 end, "a positive whole number")
+local NUMBER = opt(function(v)
+  return type(v) == "boolean" or type(v) == "string"
+end, "true, false or a format string")
 local ICON = opt(function(v)
   return v == nil or type(v) == "string"
 end, "a string")
@@ -178,7 +183,7 @@ local SCHEMA = {
   },
   heading = {
     fields = {
-      number = BOOL,
+      number = NUMBER,
       separator = BOOL,
       icons = { or_false = true, fields = { user = ICON, agent = ICON } },
       names = BOOL,

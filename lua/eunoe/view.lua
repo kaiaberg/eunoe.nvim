@@ -162,11 +162,29 @@ function M.wrap(lines, width)
 end
 
 ---@class eunoe.HeadingOpts
----@field number boolean? The turn number (default true).
+---@field number boolean|string? The turn number, or a format with `{n}` and `{total}` (default "#{n}/{total}").
 ---@field separator boolean? `·` after the number (default true).
 ---@field names boolean? The speaker's name (default true).
 ---@field time boolean? The time, right-aligned (default true).
 ---@field pad boolean? Pad numbers and names in one-line mode, so messages line up (default true).
+
+--- The turn number as shown: `h.number` is a format string with `{n}`
+--- and `{total}`; true or nothing is "{n}".
+---@param n integer
+---@param total integer
+---@param fmt boolean|string?
+---@return string
+function M.number_text(n, total, fmt)
+  if type(fmt) ~= "string" then
+    fmt = "{n}"
+  end
+  local text = fmt:gsub("{n}", function()
+    return tostring(n)
+  end)
+  return (text:gsub("{total}", function()
+    return tostring(total)
+  end))
+end
 
 --- The pieces of a heading, in order: number, separator, icon, name.
 --- Missing ones are left out; the separator only stands between the
@@ -176,13 +194,14 @@ end
 ---@param icon string|false?
 ---@param h eunoe.HeadingOpts
 ---@param pad { number: integer?, name: integer? }? Widths to pad to.
+---@param total integer? Turns in the session (default: `n`).
 ---@return { text: string, icon: boolean? }[]
-function M.heading_pieces(n, name, icon, h, pad)
+function M.heading_pieces(n, name, icon, h, pad, total)
   pad = pad or {}
   local pieces = {}
   if h.number ~= false then
-    local num = tostring(n)
-    pieces[1] = { text = string.rep(" ", (pad.number or 0) - #num) .. num }
+    local num = M.number_text(n, total or n, h.number)
+    pieces[1] = { text = string.rep(" ", (pad.number or 0) - width_of(num)) .. num }
   end
   local has_icon = type(icon) == "string" and icon ~= ""
   local has_name = h.names ~= false and type(name) == "string" and name ~= ""
@@ -200,10 +219,11 @@ end
 
 --- A heading's buffer line, without the icon, which is drawn as virtual
 --- text: where it goes and its text (with the space that separates it).
+---@param total integer? Turns in the session (default: `n`).
 ---@return string line, integer? icon_col, string? icon_text
-function M.heading_line(n, name, icon, h)
+function M.heading_line(n, name, icon, h, total)
   local before, after, icon_piece = {}, {}, nil
-  for _, p in ipairs(M.heading_pieces(n, name, icon, h)) do
+  for _, p in ipairs(M.heading_pieces(n, name, icon, h, nil, total)) do
     if p.icon then
       icon_piece = p.text
     elseif icon_piece then
@@ -249,19 +269,22 @@ function M.render(turns, opts)
   local hopts = opts.heading or {}
   local icons = opts.icons or {}
   local names = { prompt = "You", reply = opts.agent or "Agent" }
-  local out = { lines = {}, folds = {}, headings = {}, sections = {}, line_info = {}, names = names, max_n = 0 }
+  local total = math.max(opts.total or 0, #turns)
+  for _, turn in ipairs(turns) do
+    total = math.max(total, turn.n)
+  end
+  local out = { lines = {}, folds = {}, headings = {}, sections = {}, line_info = {}, names = names, total = total }
   local lines = out.lines
   local trunc = opts.truncate
   local function add(l)
     lines[#lines + 1] = l
   end
   local function section(turn, role, text, latest, time)
-    local line, icon_col, icon_text = M.heading_line(turn.n, names[role], icons[role], hopts)
+    local line, icon_col, icon_text = M.heading_line(turn.n, names[role], icons[role], hopts, total)
     add(line)
     local heading =
       { line = #lines, turn = turn.n, role = role, icon_col = icon_col, icon_text = icon_text, time = time }
     out.headings[#out.headings + 1] = heading
-    out.max_n = math.max(out.max_n, turn.n)
     local source = vim.split(text, "\n", { plain = true })
     local body, info = M.wrap(source, opts.wrap)
     if merges(body[1]) then
@@ -369,11 +392,14 @@ function M.message_line(st, hd, width)
   local r = st.rendered
   local pad
   if h.pad ~= false then
-    pad = { number = #tostring(r.max_n), name = math.max(width_of(r.names.prompt), width_of(r.names.reply)) }
+    pad = {
+      number = width_of(M.number_text(r.total, r.total, h.number)),
+      name = math.max(width_of(r.names.prompt), width_of(r.names.reply)),
+    }
   end
   local pieces = vim.tbl_map(function(p)
     return p.text
-  end, M.heading_pieces(hd.turn, r.names[hd.role], sp.icon, h, pad))
+  end, M.heading_pieces(hd.turn, r.names[hd.role], sp.icon, h, pad, r.total))
   local chunks, used = {}, 0
   local function push(text, hl)
     chunks[#chunks + 1] = { text, hl }

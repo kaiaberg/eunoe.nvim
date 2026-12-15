@@ -219,6 +219,32 @@ return {
     h.eq(line("I", { number = false, names = false }), { "", 0, "I" })
     h.eq(line(false, { number = false, names = false }), { "" })
   end,
+  ["heading_line: the number is a format with {n} and {total}"] = function()
+    local function line(h, total)
+      return (view.heading_line(4, "You", nil, h, total))
+    end
+    h.eq(line({ number = "{n} / {total}" }, 10), "4 / 10 · You")
+    h.eq(line({ number = "{n} out of {total}" }, 10), "4 out of 10 · You")
+    h.eq(line({ number = "{n}" }, 10), "4 · You")
+    h.eq(line({ number = true }, 10), "4 · You")
+    h.eq(line({ number = "#{total}:{n}" }, 10), "#10:4 · You")
+    h.eq(line({ number = "{n} / {total}" }), "4 / 4 · You", "total defaults to n")
+    h.eq(line({}, 10), "4 · You", "no format is the number alone")
+    h.eq(line({ number = false }, 10), "You")
+  end,
+  ["render: the total counts every turn, also when only the last ones are shown"] = function()
+    local turns = {}
+    for n = 1, 3 do
+      turns[#turns + 1] = { n = n, prompt = "p" .. n, reply = "r" .. n }
+    end
+    local heading = { number = "{n} / {total}" }
+    local function first_heading(r)
+      return r.lines[r.headings[1].line]
+    end
+    h.eq(first_heading(view.render(turns, { truncate = false, heading = heading })), "1 / 3 · You")
+    local shown = view.render({ turns[3] }, { truncate = false, heading = heading, total = 3 })
+    h.eq(first_heading(shown), "3 / 3 · You")
+  end,
   ["render: a blank line after the heading where the message would merge with it"] = function()
     local function second(reply)
       return view.render({ { n = 1, reply = reply } }, { truncate = false }).lines[2]

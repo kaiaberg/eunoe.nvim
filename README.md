@@ -330,8 +330,10 @@ require("eunoe").setup({
   -- What the message headings show: "6 · <icon> Claude", the time on
   -- the right.
   heading = {
-    -- The turn number.
-    number = true,
+    -- The turn number, as a format string: {n} is this turn's number,
+    -- {total} the turns in the session, e.g. "{n} out of {total}".
+    -- true is "{n}", false hides the number.
+    number = "#{n}/{total}",
     -- The · after the number.
     separator = true,
     -- Icons before the names (Nerd Font glyphs). false turns them off,

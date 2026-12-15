@@ -84,13 +84,17 @@ return {
     h.eq(config.validate({ truncate = false, view = { wrap = false }, keys = { quote = false } }), {})
     h.eq(config.validate({ heading = { icons = false, pad = false } }), {})
     h.eq(config.validate({ heading = { icons = { agent = "A" } } }), {})
+    h.eq(config.validate({ heading = { number = "{n} of {total}" } }), {})
+    h.eq(config.validate({ heading = { number = 3 } }), {
+      "heading.number: expected true, false or a format string, got 3",
+    })
     h.eq(config.validate({ heading = { icons = { user = 1 }, time = "yes" } }), {
       "heading.icons.user: expected a string, got 1",
       'heading.time: expected true or false, got "yes"',
     })
     config.setup({ heading = { icons = false } })
     h.eq(config.options.heading.icons, false)
-    h.eq(config.options.heading.number, true, "the rest keeps its defaults")
+    h.eq(config.options.heading.number, "#{n}/{total}", "the rest keeps its defaults")
     config.setup({})
   end,
   ["validate: wrong types and unknown names"] = function()

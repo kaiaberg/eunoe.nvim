@@ -300,7 +300,7 @@ The defaults: >lua
       open_latest = true,
     },
     heading = {
-      number = true,
+      number = "#{n}/{total}",
       separator = true,
       icons = {
         user = "\u{f007}", -- nf-fa-user
@@ -397,9 +397,12 @@ truncate ~
                                                         *eunoe-config-heading*
 heading ~
     What the message headings show, all on by default: >
-      6 · You                                                    09:30
+      #6/12 · You                                                09:30
 <
-    `number`      The turn number.
+    `number`      The turn number, as a format string: `{n}` is this
+                  turn's number, `{total}` the turns in the session. For
+                  example `"{n} out of {total}"`. `true` is `"{n}"`,
+                  `false` hides it.
     `separator`   The `·` after the number. Left out when nothing
                   follows the number.
     `icons`       Icons before the names, see below. `false` for none.
