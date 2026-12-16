@@ -220,7 +220,7 @@ function M.layout(name)
   local view = require("eunoe.view")
   local win, buf = view.current()
   if name == nil then
-    return buf and view.state[buf].layout or config.options.view.layout
+    return buf and view.state[buf].layout or view.layout or config.options.view.layout
   end
   if not view.LAYOUTS[name] then
     error(('eunoe.layout(): expected "top" or "right", got %s'):format(vim.inspect(name)), 2)

@@ -584,6 +584,14 @@ return {
       h.truthy(vim.fn.strdisplaywidth(text) <= 40, text)
     end)
   end,
+  ["eunoe.layout(): the kept layout when the split is closed"] = function()
+    with_columns(200, function()
+      local win = show({ layout = "top" })
+      view.toggle_layout(win)
+      view.close()
+      h.eq(require("eunoe").layout(), "right", "the one it will open in")
+    end)
+  end,
   ["eunoe.layout(): reads and switches the open split's layout"] = function()
     with_columns(200, function()
       local eunoe = require("eunoe")
