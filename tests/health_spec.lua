@@ -100,8 +100,15 @@ return {
     h.eq(config.options.heading.icons, false)
     h.eq(config.options.heading.format.user, "#{n}/{total} · {icon} {name} · {time}", "the rest keeps its defaults")
     h.eq(config.validate({ heading = { format = { agent = "{n} {model}" } } }), {})
-    h.eq(config.validate({ heading = { format = { reply = "{n}" } } }) ~= {}, true, "unknown role")
+    h.eq(#config.validate({ heading = { format = { reply = "{n}" } } }), 1, "unknown role")
     config.setup({})
+  end,
+  ["validate: options of earlier releases name their replacement"] = function()
+    h.eq(config.validate({ view = { wrap = 80 }, truncate = { chars = 800 }, heading = { number = true } }), {
+      "heading.number: replaced by heading.format",
+      "truncate.chars: replaced by truncate.lines",
+      "view.wrap: replaced by view.right.wrap and view.top.wrap",
+    })
   end,
   ["validate: the layouts"] = function()
     h.eq(config.validate({ view = { layout = "side", top = { height = 0 } } }), {

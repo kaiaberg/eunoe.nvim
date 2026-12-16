@@ -68,17 +68,17 @@ M.defaults = {
     --- to. Its key in the hint line is underlined.
     mode = "compact",
   },
-  --- What the message headings show, as a template (see
-  --- `heading.format` in the README): `#{n}/{total} · {icon} {name} · {time}`.
+  --- What the message headings show.
   heading = {
-    --- The heading line. Placeholders: {n} the turn number, {total} the
-    --- turns in the session, {icon} the speaker's icon, {name} "You" or
-    --- "Claude", {time} the prompt's time (the reply's, when there's no
-    --- prompt), {duration} how long the reply took ("1m 12s"), {model}
-    --- the reply's model, {input} and {output} its tokens ("21.2k").
-    --- Fields are separated by "·"; a field whose placeholders are all
-    --- empty is left out. **text** is bold in the speaker's color, as are
-    --- {icon} and {name}; the rest is plain.
+    --- The heading lines of your prompts and of the agent's replies, as
+    --- templates; one string sets both. Placeholders: {n} the turn number,
+    --- {total} the turns in the session, {icon} the speaker's icon, {name}
+    --- "You" or "Claude", {time} when the prompt was sent or the reply
+    --- finished; for replies also {duration} ("1m 12s"), {model}, and the
+    --- tokens {input} and {output} ("21.2k"). Fields are separated by "·";
+    --- a field or a [group] whose placeholders are all empty is left out.
+    --- **text** is bold in the speaker's color, as are {icon} and {name};
+    --- the rest is plain.
     format = {
       user = "#{n}/{total} · {icon} {name} · {time}",
       agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
@@ -242,7 +242,21 @@ local SCHEMA = {
   },
 }
 
---- Problems in user options: wrong types and unknown names.
+-- Options of earlier releases, and what replaces them.
+local REPLACED = {
+  ["view.width"] = "view.right.width",
+  ["view.zoom"] = "view.right.zoom and view.top.zoom",
+  ["view.wrap"] = "view.right.wrap and view.top.wrap",
+  ["truncate.chars"] = "truncate.lines",
+  ["truncate.prompt"] = "truncate.lines",
+  ["truncate.reply"] = "truncate.lines",
+  ["heading.number"] = "heading.format",
+  ["heading.separator"] = "heading.format",
+  ["heading.names"] = "heading.format",
+  ["heading.time"] = "heading.format",
+}
+
+--- Problems in user options: wrong types, and unknown or replaced names.
 ---@param opts table
 ---@return string[]
 function M.validate(opts)
@@ -266,7 +280,9 @@ function M.validate(opts)
         if sub then
           walk(v, sub, name)
         else
-          problems[#problems + 1] = ("%s: unknown option"):format(name)
+          local new = REPLACED[name]
+          problems[#problems + 1] = new and ("%s: replaced by %s"):format(name, new)
+            or ("%s: unknown option"):format(name)
         end
       end
     elseif not schema.check(value) then
