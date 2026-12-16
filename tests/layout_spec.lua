@@ -28,6 +28,20 @@ local function with_columns(cols, fn)
   end
 end
 
+--- Whether the text from the top line to the end fills the window's text
+--- rows: false when there are empty rows under the end.
+local function filled(win)
+  return vim.api.nvim_win_call(win, function()
+    local top = vim.fn.winsaveview().topline
+    local last = vim.fn.line("$")
+    if top == 1 then
+      return true
+    end
+    local rows = vim.api.nvim_win_text_height(win, { start_row = top - 1, end_row = last - 1 }).all
+    return rows >= vim.fn.winheight(win)
+  end)
+end
+
 local function words(n)
   return vim.trim(string.rep("word ", n))
 end
@@ -484,6 +498,53 @@ return {
       h.eq(view.status(buf).zoomed, true)
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_height(win), normal, "back to the height before")
+    end)
+  end,
+  ["zoom: growing the top split never leaves empty rows below the end"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "top" })
+      -- The cursor in the middle of the window, near the end: as the window
+      -- grows, the cursor keeps its place in it, which must not leave empty
+      -- rows under the end.
+      local last = vim.api.nvim_buf_line_count(buf)
+      local rows = vim.api.nvim_win_get_height(win)
+      vim.api.nvim_win_set_cursor(win, { last - 2, 0 })
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview({ topline = math.max(1, last - 2 - math.floor(rows / 2)) })
+      end)
+      view.toggle_zoom(win)
+      h.truthy(filled(win), "zoomed in: no empty rows under the end")
+      view.toggle_zoom(win)
+      h.truthy(filled(win), "zoomed out: no empty rows under the end")
+    end)
+  end,
+  ["zoom: in the right layout too, the end isn't left above empty rows"] = function()
+    with_columns(200, function()
+      local win, buf = show({ layout = "right" })
+      local last = vim.api.nvim_buf_line_count(buf)
+      vim.api.nvim_win_set_cursor(win, { last - 2, 0 })
+      view.toggle_zoom(win)
+      h.truthy(filled(win), "zoomed in: no empty rows under the end")
+      view.toggle_zoom(win)
+      h.truthy(filled(win), "zoomed out: no empty rows under the end")
+    end)
+  end,
+  ["zoom: growing the top split keeps the view when the end is far below"] = function()
+    with_columns(200, function()
+      local win = show({ layout = "top" })
+      vim.api.nvim_win_set_cursor(win, { 1, 0 })
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview({ topline = 1 })
+      end)
+      view.toggle_zoom(win)
+      h.eq(
+        vim.api.nvim_win_call(win, function()
+          return vim.fn.winsaveview().topline
+        end),
+        1,
+        "still at the top"
+      )
+      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.9))
     end)
   end,
   ["zoom: resizing the top split by hand ends it"] = function()

@@ -1318,6 +1318,8 @@ local function restore_view(win, st, saved)
     vim.api.nvim_win_set_cursor(win, { lnum, col })
     vim.fn.winrestview({ topline = math.min((resolve(st.rendered, saved.top)), lnum) })
   end)
+  -- A taller or wider rendering leaves the same top line with rows to fill.
+  fill(win)
 end
 
 --- Render the eunoe window again for its current width (after a resize
@@ -1380,6 +1382,8 @@ function M.on_resized(wins)
         if stale(win, st) then
           M.rerender(win)
         end
+        -- Grown by a zoom or by hand: no empty rows under the end.
+        fill(win)
       end
     end
   end
@@ -1426,6 +1430,7 @@ function M.toggle_zoom(win)
   if stale(win, st) then
     M.rerender(win)
   end
+  fill(win)
   M.update_status(vim.api.nvim_win_get_buf(win))
 end
 
