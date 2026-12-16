@@ -36,6 +36,8 @@ M.links = {
   EunoeHint = "Comment",
   EunoeHintKey = "Special",
   EunoeHintOn = "Title",
+  --- The label of the mode `view.mode` opens in, when it's not the one on.
+  EunoeHintDefault = "Underlined",
 }
 
 local function rgb(hex)

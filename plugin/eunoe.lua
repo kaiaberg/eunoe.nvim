@@ -3,7 +3,7 @@ if vim.g.loaded_eunoe then
 end
 vim.g.loaded_eunoe = true
 
-local MODES = { "default", "oneline", "expanded" }
+local MODES = { "compact", "oneline", "expanded" }
 local LAYOUTS = { "top", "right" }
 
 local subcommands = {
@@ -27,7 +27,7 @@ local subcommands = {
       return vim.notify("eunoe: mode " .. require("eunoe").mode())
     end
     if not vim.tbl_contains(MODES, name) then
-      return vim.notify(("eunoe: unknown mode %q (default, oneline, expanded)"):format(name), vim.log.levels.ERROR)
+      return vim.notify(("eunoe: unknown mode %q (compact, oneline, expanded)"):format(name), vim.log.levels.ERROR)
     end
     require("eunoe").mode(name)
   end,

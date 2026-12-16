@@ -23,7 +23,7 @@ M.defaults = {
       zoom = 0.9,
       --- Break lines longer than this many characters into several lines
       --- (at spaces; not in code blocks or tables), so long paragraphs
-      --- can be truncated too. `false` keeps lines as they are. Copying
+      --- folded in compact mode too. `false` keeps lines as they are. Copying
       --- with `y` gets the extra line breaks; quoting uses the original
       --- text.
       wrap = 80,
@@ -60,10 +60,11 @@ M.defaults = {
     --- The bar's character in bar style (and in one-line mode). `false`
     --- for no bar in bar style.
     bar = "▎",
-    --- The mode the split opens in: "default" (long text folded),
-    --- "oneline" (one line per message) or "expanded" (everything open).
-    --- After that, the split keeps the mode you switch to.
-    mode = "default",
+    --- The mode the split opens in: "compact" (a few lines per message,
+    --- the rest folded), "oneline" (one line per message) or "expanded"
+    --- (everything open). After that, the split keeps the mode you switch
+    --- to. Its key in the hint line is underlined.
+    mode = "compact",
   },
   --- What the message headings show: `38 · <icon> Claude`, with the
   --- time on the right.
@@ -99,11 +100,13 @@ M.defaults = {
     reload = "R",
     --- Visual mode: quote the selection into the prompt window.
     quote = ">",
-    --- One line per message, and back.
+    --- One line per message.
     oneline = "o",
-    --- Everything open, and back.
+    --- A few lines per message.
+    compact = "p",
+    --- Everything open.
     expanded = "O",
-    --- The next mode: one-line → default → expanded. Unset by default;
+    --- The next mode: one-line → compact → expanded. Unset by default;
     --- e.g. "<Tab>".
     cycle = false,
     --- Zoom the split (`view.right.zoom` or `view.top.zoom`), and back.
@@ -113,16 +116,15 @@ M.defaults = {
     --- The keys in `:help`.
     help = "g?",
   },
-  --- Long prompts and replies show their beginning; the rest goes into a
-  --- closed fold. `false` turns truncation off.
+  --- In compact mode, long prompts and replies show their first lines;
+  --- the rest goes into a closed fold. Text wraps at the window's width,
+  --- so a line here is a screen row. A code block is never split: when the
+  --- cut would fall inside one, it moves before the block, or the block's
+  --- first lines show when it starts the message. `false` turns
+  --- truncation off.
   truncate = {
-    --- Characters to show before folding the rest. The cut lands at the
-    --- end of a line (see the layout's `wrap`), and never inside a fenced code
-    --- block.
-    chars = 800,
-    --- Separate limits for prompts and replies; nil uses `chars`.
-    prompt = nil,
-    reply = nil,
+    --- Lines to show before folding the rest.
+    lines = 4,
     --- Leave the newest reply unfolded (it's the one being answered); its
     --- fold still exists, so `zc` closes it.
     open_latest = true,
@@ -195,8 +197,8 @@ local SCHEMA = {
       focus = BOOL,
       auto_close = BOOL,
       mode = opt(function(v)
-        return v == "default" or v == "oneline" or v == "expanded"
-      end, '"default", "oneline" or "expanded"'),
+        return v == "compact" or v == "oneline" or v == "expanded"
+      end, '"compact", "oneline" or "expanded"'),
       style = opt(function(v)
         return v == "box" or v == "bar"
       end, '"box" or "bar"'),
@@ -213,6 +215,7 @@ local SCHEMA = {
       reload = KEY,
       quote = KEY,
       oneline = KEY,
+      compact = KEY,
       expanded = KEY,
       cycle = KEY,
       zoom = KEY,
@@ -222,7 +225,7 @@ local SCHEMA = {
   },
   truncate = {
     or_false = true,
-    fields = { chars = LIMIT, prompt = LIMIT, reply = LIMIT, open_latest = BOOL },
+    fields = { lines = LIMIT, open_latest = BOOL },
   },
   heading = {
     fields = {

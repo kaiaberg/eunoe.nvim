@@ -23,7 +23,7 @@ local function reset()
     end
   end
   view.state = {}
-  view.level = nil
+  view.kept_mode = nil
 end
 
 -- These tests are about the "right" layout: `wrap` and `width` in `extra`
@@ -31,7 +31,7 @@ end
 local function show(turns, extra)
   local opts = vim.tbl_extend("force", {
     name = "eunoe://test/" .. tostring(math.random(1e9)),
-    truncate = { chars = 100, open_latest = true },
+    truncate = { lines = 4, open_latest = true },
     focus = true,
     handlers = { close = view.close, reload = function() end },
   }, extra or {})
@@ -55,22 +55,27 @@ local TURNS = {
 
 return {
   ["cut: short text isn't folded"] = function()
-    h.eq(view.cut({ "short", "text" }, 100), nil)
+    h.eq(view.cut({ "short", "text" }, 4), nil)
+    h.eq(view.cut(long(4), 4), nil, "exactly the limit")
   end,
-  ["cut: at the end of the line that crosses the limit"] = function()
-    h.eq(view.cut(long(10), 100), 3) -- each line is 47 chars + newline: 48, 96, 144 > 100
+  ["cut: keeps the first `limit` lines"] = function()
+    h.eq(view.cut(long(10), 4), 4)
   end,
-  ["cut: moves before a fence that crosses the limit"] = function()
-    local l = { "intro", "```lua", string.rep("x", 200), "```", "after" }
-    h.eq(view.cut(l, 50), 1)
+  ["cut: a fence the cut splits moves before it, when there's text before it"] = function()
+    local l = { "intro", "```lua", "x = 1", "y = 2", "z = 3", "```", "after" }
+    h.eq(view.cut(l, 3), 1)
+    h.eq(view.cut(l, 2), 1)
   end,
-  ["cut: keeps a leading fence whole"] = function()
-    local l = { "```", string.rep("x", 200), "more", "```", "after" }
-    h.eq(view.cut(l, 50), 4)
-    h.eq(view.cut({ "```", string.rep("x", 200), "unclosed" }, 50), nil)
+  ["cut: a message that starts with a fence shows the first lines of it"] = function()
+    local l = { "```", "a", "b", "c", "d", "```", "after" }
+    h.eq(view.cut(l, 3), 3)
+    h.eq(view.cut({ "```", "a", "unclosed" }, 2), 2)
+  end,
+  ["cut: a fence that closes within the limit isn't split"] = function()
+    h.eq(view.cut({ "a", "```", "x", "```", "b", "c" }, 4), 4)
   end,
   ["cut: nothing to fold when only blank lines remain"] = function()
-    h.eq(view.cut({ string.rep("x", 200), "", "  " }, 50), nil)
+    h.eq(view.cut({ "x", "", "  " }, 1), nil)
   end,
   ["wrap: breaks long lines at spaces"] = function()
     h.eq(view.wrap({ "one two three four five", "short" }, 10), { "one two", "three four", "five", "short" })
@@ -91,13 +96,13 @@ return {
   end,
   ["render: wrapped paragraphs can be truncated; sections keep the original text"] = function()
     local para = string.rep("word ", 100) -- one 500-character line
-    local r = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { chars = 100 }, wrap = 40 })
+    local r = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 }, wrap = 40 })
     h.eq(#r.folds, 1)
     h.eq(r.sections[2].text, para)
     for _, l in ipairs(r.lines) do
       h.truthy(#l <= 40, "line too long: " .. l)
     end
-    local plain = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { chars = 100 } })
+    local plain = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 } })
     h.eq(#plain.folds, 0, "one long line can't be folded without wrapping")
   end,
   ["render: headings, blank lines, no fold without truncation"] = function()
@@ -138,11 +143,24 @@ return {
     })
     h.eq(view.render({}, { truncate = false }).lines, { "_No conversation yet._" })
   end,
-  ["render: folds per section, separate limits, latest marked"] = function()
-    local r = view.render(TURNS, { truncate = { chars = 100, prompt = 1000 } })
-    h.eq(#r.folds, 2, "two long replies; the long prompt is under its own limit")
-    h.eq(r.folds[1], { first = 8, last = 14, chars = 6 * 43 + 44 + 6, section = 2 }) -- lines a4..a10
-    h.eq(r.folds[2].latest, true)
+  ["render: folds per section, the hidden line count, latest marked"] = function()
+    local r = view.render(TURNS, { truncate = { lines = 4 } })
+    -- The one-line prompt isn't folded; the two long replies and the
+    -- six-line prompt are.
+    h.eq(#r.folds, 3)
+    local reply = r.sections[2]
+    h.eq(r.folds[1], { first = reply.first + 4, last = reply.last, lines = 6, section = 2 })
+    h.eq(r.folds[2].lines, 2, "six-line prompt")
+    h.eq(r.folds[3].latest, true)
+    h.eq(r.folds[1].latest, nil)
+  end,
+  ["render: no folds without a line limit, text wraps at the width given"] = function()
+    local r = view.render({ { n = 1, prompt = "x", reply = string.rep("word ", 20) } }, { truncate = false, wrap = 20 })
+    h.eq(r.folds, {})
+    for _, l in ipairs(r.lines) do
+      h.truthy(vim.fn.strdisplaywidth(l) <= 20, "wrapped: " .. l)
+    end
+    h.truthy(#r.lines > 5, "the reply wrapped over several lines")
   end,
   ["show: a read-only Markdown split with closed folds"] = function()
     reset()
@@ -169,13 +187,13 @@ return {
   ["show: fold text says how much is hidden"] = function()
     reset()
     local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(long(30), "\n") } }, {
-      truncate = { chars = 100, open_latest = false },
+      truncate = { lines = 4, open_latest = false },
     })
     local f = view.state[buf].rendered.folds[1]
     local text = vim.api.nvim_win_call(win, function()
       return vim.fn.foldtextresult(f.first)
     end)
-    h.eq(text, "… 1,316 more characters (za to expand)")
+    h.eq(text, "… 26 more lines (za to expand)")
     reset()
   end,
   ["show: a second call reuses the split"] = function()
@@ -415,7 +433,6 @@ return {
   end,
   ["oneline: o folds every message to one line and back, the cursor stays"] = function()
     reset()
-    view.level = view.DEFAULT
     local win, buf =
       show(TURNS, { speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent" } } })
     local st = view.state[buf]
@@ -424,6 +441,8 @@ return {
     vim.api.nvim_win_set_cursor(win, { hd[2].line + 3, 0 })
     vim.cmd("normal o")
     h.eq(vim.wo[win].foldlevel, view.ONELINE)
+    st = view.state[buf]
+    hd = st.rendered.headings
     for _, x in ipairs(hd) do
       h.eq(vim.fn.foldclosed(x.line), x.line, "message folded")
       h.eq(vim.fn.foldclosedend(x.line), x.last)
@@ -440,51 +459,66 @@ return {
     st.wrap = nil
     vim.cmd("normal j")
     h.eq(vim.fn.foldclosed(vim.fn.line(".")), hd[3].line, "j goes to the next message")
-    vim.cmd("normal o")
-    h.eq(vim.wo[win].foldlevel, view.DEFAULT)
+    vim.cmd("normal p")
+    h.eq(vim.wo[win].foldlevel, view.COMPACT)
     h.eq(vim.fn.line("."), hd[3].line, "back on the same message")
-    local folds = st.rendered.folds
+    local folds = view.state[buf].rendered.folds
     h.eq(vim.fn.foldclosed(folds[1].first), folds[1].first, "truncation folds closed again")
     h.eq(vim.fn.foldclosed(folds[#folds].first), -1, "newest reply open again")
     reset()
   end,
   ["oneline: the mode survives a reload, zR and zM included"] = function()
     reset()
-    view.level = view.DEFAULT
     local win = show(TURNS)
     vim.cmd("normal o")
     show(TURNS)
     h.eq(vim.wo[win].foldlevel, view.ONELINE, "after R")
     vim.cmd("normal zR")
     show(TURNS)
-    h.eq(vim.wo[win].foldlevel >= view.EXPANDED, true, "zR kept")
-    vim.cmd("normal o")
-    h.eq(vim.wo[win].foldlevel, view.ONELINE)
-    vim.cmd("normal o")
-    h.eq(vim.wo[win].foldlevel >= view.EXPANDED, true, "o goes back to the mode before")
+    h.eq(view.mode(win), "expanded", "zR kept, and reloaded as expanded")
+    vim.cmd("normal zm")
+    h.eq(view.mode(win), "compact", "zm steps down to compact")
+    vim.cmd("normal zM")
+    h.eq(view.mode(win), "oneline", "zM goes to one line")
+    vim.cmd("normal p")
+    h.eq(view.mode(win), "compact", "p sets compact again")
     view.close()
     local win2 = show(TURNS)
-    h.eq(vim.wo[win2].foldlevel >= view.EXPANDED, true, "kept across closing")
-    view.level = view.DEFAULT
+    h.eq(view.mode(win2), "compact", "kept across closing")
     reset()
   end,
-  ["modes: O toggles expanded and back, o and O go back to where they came from"] = function()
+  ["modes: o, p and O set their mode; the current one's key does nothing"] = function()
     reset()
     local win = show(TURNS)
-    h.eq(view.mode(win), "default")
+    h.eq(view.mode(win), "compact")
     vim.cmd("normal O")
     h.eq(view.mode(win), "expanded")
-    for _, f in ipairs(view.state[vim.api.nvim_win_get_buf(win)].rendered.folds) do
-      h.eq(vim.fn.foldclosed(f.first), -1, "everything open")
+    local buf = vim.api.nvim_win_get_buf(win)
+    for _, hd in ipairs(view.state[buf].rendered.headings) do
+      h.eq(vim.fn.foldclosed(hd.line), -1, "everything open")
     end
+    vim.cmd("normal O")
+    h.eq(view.mode(win), "expanded", "O again: still expanded")
     vim.cmd("normal o")
     h.eq(view.mode(win), "oneline")
     vim.cmd("normal o")
-    h.eq(view.mode(win), "expanded", "o goes back to expanded")
+    h.eq(view.mode(win), "oneline", "o again: still one-line")
+    vim.cmd("normal p")
+    h.eq(view.mode(win), "compact", "p from one-line: compact")
     vim.cmd("normal O")
-    h.eq(view.mode(win), "oneline", "O goes back to one-line")
+    h.eq(view.mode(win), "expanded", "O from compact: expanded")
+    vim.cmd("normal p")
+    h.eq(view.mode(win), "compact", "p from expanded: compact")
+    reset()
+  end,
+  ["modes: compact renders cut lines, the rest is open in the other modes"] = function()
+    reset()
+    local win, buf = show(TURNS)
+    h.truthy(#view.state[buf].rendered.folds > 0, "compact folds")
     vim.cmd("normal O")
-    h.eq(view.mode(win), "expanded")
+    h.eq(#view.state[buf].rendered.folds, 0, "expanded has no cut text")
+    vim.cmd("normal p")
+    h.truthy(#view.state[buf].rendered.folds > 0, "back to compact folds the text again")
     reset()
   end,
   ["modes: the cycle key, and view.mode for the first open"] = function()
@@ -497,7 +531,7 @@ return {
       vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
       seen[#seen + 1] = view.mode(win)
     end
-    h.eq(seen, { "default", "expanded", "oneline" })
+    h.eq(seen, { "compact", "expanded", "oneline" })
     vim.cmd("normal zR")
     show(TURNS, { keys = keys, mode = "oneline" })
     h.eq(view.mode(win), "expanded", "a reload keeps the mode, not view.mode")
@@ -506,7 +540,7 @@ return {
   ["modes: eunoe.mode() and :Eunoe mode"] = function()
     reset()
     local eunoe = require("eunoe")
-    h.eq(eunoe.mode(), "default", "closed: the mode it will open in")
+    h.eq(eunoe.mode(), "compact", "closed: the mode it will open in")
     local win = show(TURNS)
     h.eq(eunoe.mode("expanded"), "expanded")
     h.eq(view.mode(win), "expanded")
@@ -514,7 +548,7 @@ return {
     vim.cmd("runtime plugin/eunoe.lua")
     vim.cmd("Eunoe mode oneline")
     h.eq(eunoe.mode(), "oneline")
-    h.eq(vim.fn.getcompletion("Eunoe mode ", "cmdline"), { "default", "expanded", "oneline" })
+    h.eq(vim.fn.getcompletion("Eunoe mode ", "cmdline"), { "compact", "expanded", "oneline" })
     h.eq(vim.fn.getcompletion("Eunoe m", "cmdline"), { "mode" })
     h.truthy(not pcall(eunoe.mode, "folded"), "unknown mode")
     reset()
@@ -539,7 +573,7 @@ return {
     local win, buf = show(TURNS, { session = { reader = "claude", id = "abc", label = "Claude Code" }, total = 5 })
     local st = vim.b[buf].eunoe_status
     h.eq(st.agent, "Claude Code")
-    h.eq({ st.reader, st.session, st.turns, st.total, st.mode }, { "claude", "abc", 2, 5, "default" })
+    h.eq({ st.reader, st.session, st.turns, st.total, st.mode }, { "claude", "abc", 2, 5, "compact" })
     h.eq({ st.turn, st.role, st.speaker }, { 2, "reply", "Agent" }, "the cursor starts on the newest reply")
     h.eq(events[#events], st)
     local n = #events

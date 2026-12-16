@@ -56,7 +56,7 @@ return {
       focus = true,
       handlers = { close = view.close, reload = function() end },
     })
-    h.eq(vim.wo[win].statusline, "Claude Code · turn 1/1 · default")
+    h.eq(vim.wo[win].statusline, "Claude Code · turn 1/1 · compact")
     view.close()
     vim.api.nvim_clear_autocmds({ event = "User", pattern = "EunoeStatus" })
   end,

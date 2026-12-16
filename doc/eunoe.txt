@@ -127,7 +127,7 @@ Switching from the command line or Lua: |:Eunoe-layout|, |eunoe.layout()|.
 The line at the top of the split lists its keys, with the current mode and
 the zoom highlighted. It is the window's 'winbar', so it stays in place
 when you scroll: >
-   o one-line  O expanded  gz zoom  ]] [[ turns  gl layout[top]  g? help
+   o one-line  p compact  O expanded  ]] [[ turns  gl layout[top]  g? help
 <
 The layout, in brackets, is at the right end next to `g?`. It's the first
 to go when the window is narrow. Hints that don't fit are left out from
@@ -142,8 +142,9 @@ Keys in the split (buffer-local, see |eunoe-config-keys|):
   `]]` `[[`     Next / previous turn heading.
   `R`         Reload: read the session again, e.g. after the agent wrote
               more, or after `/clear` or `/resume`.
-  `o`         One line per message, and back (|eunoe-modes|).
-  `O`         Everything open, and back.
+  `o`         One line per message (|eunoe-modes|).
+  `p`         A few lines per message (|eunoe-modes|).
+  `O`         Everything open.
   `gz`        Zoom the split, and back (|eunoe-zoom|).
   `gl`        Switch the layout, top or right (|eunoe-layout|).
   `g?`        This list.
@@ -171,40 +172,45 @@ are followed.
 ==============================================================================
 5. LONG PROMPTS AND REPLIES                                   *eunoe-truncate*
 
-Prompts and replies longer than 800 characters (|eunoe-config-truncate|)
-show their beginning; the rest sits in a closed fold: >
-  … 1,615 more characters (za to expand)
+In compact mode (the default), prompts and replies longer than
+`truncate.lines` (|eunoe-config-truncate|, 4 lines) show their first lines;
+the rest sits in a closed fold: >
+  … 23 more lines (za to expand)
 <
-The cut lands at the end of a line and never inside a fenced code block.
-The newest reply stays open, since it is usually the one you are
-answering; its fold still exists, so |zc| closes it.
+Text wraps at the window's width in compact mode, so a line is a screen row.
+A fenced code block is never split: when the cut would fall inside one, the
+text before the block is shown instead, or, when the block starts the
+message, its first lines. The newest reply stays open, since it is usually
+the one you are answering; its fold still exists, so |zc| closes it.
 
                                                                   *eunoe-wrap*
-Lines longer than 80 characters, or wider than the window
-(|eunoe-config-wrap|), are broken at spaces into several buffer lines, so
-long paragraphs can fold too. Code blocks and tables stay as they are, list
-items indent their continuation lines, and quotes repeat `>`. Yanking with
-|y| copies these line breaks; quoting (|eunoe-quote|) does not.
+Lines longer than 80 characters, or wider than the window (|eunoe-config-
+wrap|), are broken at spaces into several buffer lines, so long paragraphs
+fold in compact mode too. Code blocks and tables stay as they are, list items
+indent their continuation lines, and quotes repeat `>`. Yanking with |y|
+copies these line breaks; quoting (|eunoe-quote|) does not.
 
                                                                *eunoe-oneline*
                                                                  *eunoe-modes*
 Modes ~
 
 Every message is a fold, from its heading to the blank line after it,
-with the truncation fold inside. The split has three modes, which are fold
-levels ('foldlevel'):
+with the truncation fold inside (compact mode). The split has three modes,
+which are fold levels ('foldlevel'):
 
   Mode        Level   Shows                          Keys
   `oneline`     0       one line per message           `o`, |zM|
-  `default`     1       messages, long text folded
+  `compact`     1       messages, long text cut        `p`, |zm|, |zr|
+                        to `truncate.lines`
   `expanded`    2       everything open                `O`, |zR|
 
-`o` and `O` switch to their mode, and back to the mode before when it is
-on. The cursor stays on its message. `keys.cycle` (unset by default, e.g.
-`"<Tab>"`) goes through the modes in the order above. |:Eunoe-mode| and
-|eunoe.mode()| switch to a mode by name, and |eunoe-config-view| sets the
-mode the split opens in. After that, the mode is kept when you press `R`
-or open the split again.
+`o`, `p` and `O` switch to their mode; the key of the mode that is on does
+nothing. `view.mode` (compact by default) is the mode the split opens in,
+and its label in the hint line is underlined. The cursor stays on its
+message. `keys.cycle` (unset by default, e.g. `"<Tab>"`) goes through the
+modes in the order above. |:Eunoe-mode| and |eunoe.mode()| switch to a mode
+by name, and |eunoe-config-view| sets the mode the split opens in. After
+that, the mode is kept when you press `R` or open the split again.
 
 In one-line mode each message shows its heading and the start of its
 text, up to |eunoe-config-wrap| characters or the window width: >
@@ -252,7 +258,7 @@ quoted line is sent again.
                         zoomed if it is closed.
 
                                                                  *:Eunoe-mode*
-:Eunoe mode [{mode}]    Switch to `default`, `oneline` or `expanded`
+:Eunoe mode [{mode}]    Switch to `compact`, `oneline` or `expanded`
                         (|eunoe-modes|), opening the split if it is closed.
                         Without {mode}, show the current mode.
 
@@ -308,7 +314,7 @@ The defaults: >lua
       hints = true,
       style = "box",
       bar = "▎",
-      mode = "default",
+      mode = "compact",
     },
     keys = {
       close = "q",
@@ -317,6 +323,7 @@ The defaults: >lua
       reload = "R",
       quote = ">",
       oneline = "o",
+      compact = "p",
       expanded = "O",
       cycle = false,
       zoom = "gz",
@@ -324,9 +331,7 @@ The defaults: >lua
       help = "g?",
     },
     truncate = {
-      chars = 800,
-      prompt = nil,
-      reply = nil,
+      lines = 4,
       open_latest = true,
     },
     heading = {
@@ -421,26 +426,25 @@ view.bar ~
     to one line. `false` turns the bar and its column off in bar style.
 
 view.mode ~
-    The mode the split opens in: `"default"`, `"oneline"` or `"expanded"`
+    The mode the split opens in: `"compact"`, `"oneline"` or `"expanded"`
     (|eunoe-modes|). After you switch, the split keeps your mode.
 
                                                            *eunoe-config-keys*
 keys ~
     Keys in the split, buffer-local: `close`, `next_turn`, `prev_turn`,
     `reload`, `quote` (Visual mode), for the modes (|eunoe-modes|)
-    `oneline`, `expanded` and `cycle` (unset by default), `zoom`
+    `oneline`, `compact`, `expanded` and `cycle` (unset by default), `zoom`
     (|eunoe-zoom|), `layout` (|eunoe-layout|) and `help` (|eunoe-keys|).
     `false` leaves a key unmapped. The hint line (|eunoe-hints|) shows your
     keys.
 
                                                        *eunoe-config-truncate*
 truncate ~
-    Long prompts and replies show their beginning; the rest goes into a
-    closed fold (|eunoe-truncate|). `false` turns truncation off.
+    In compact mode, long prompts and replies show their first lines; the
+    rest goes into a closed fold (|eunoe-truncate|). `false` turns truncation
+    off.
 
-    `chars`         Characters to show before folding the rest.
-    `prompt`        Separate limit for prompts; `nil` uses `chars`.
-    `reply`         Separate limit for replies; `nil` uses `chars`.
+    `lines`         Lines to show before folding the rest.
     `open_latest`   Leave the newest reply unfolded.
 
                                                         *eunoe-config-heading*
@@ -501,7 +505,7 @@ eunoe.toggle()
 
                                                                 *eunoe.mode()*
 eunoe.mode({mode})
-    Switch to `"default"`, `"oneline"` or `"expanded"` (|eunoe-modes|),
+    Switch to `"compact"`, `"oneline"` or `"expanded"` (|eunoe-modes|),
     opening the split if it is closed. Without {mode}, return the current
     mode (or, when the split is closed, the one it will open in).
 
@@ -650,7 +654,7 @@ EunoeFolded             Closed folds in the eunoe window, which maps
                         like plain lines. Default: linked to |hl-Normal|.
 
                                                               *EunoeTruncated*
-EunoeTruncated          The "… 1,615 more characters" line of truncated
+EunoeTruncated          The "… 23 more lines" line of truncated
                         text. Default: linked to `Comment`.
 
                                                                  *EunoeWinBar*
@@ -667,6 +671,10 @@ EunoeHintKey            The hints' keys. Default: linked to `Special`.
                                                                  *EunoeHintOn*
 EunoeHintOn             The current mode and the zoom when it is on.
                         Default: linked to |hl-Title|.
+
+                                                            *EunoeHintDefault*
+EunoeHintDefault        The label of the mode `view.mode` opens in, when that
+                        mode is not on. Default: linked to `Underlined`.
 
 ==============================================================================
 13. STATUS LINE                                                 *eunoe-status*
@@ -687,7 +695,7 @@ Fields: >lua
     session = "77044140-…",  -- the session id
     turns = 41,              -- turns shown
     total = 41,              -- turns in the session
-    mode = "default",        -- "oneline", "default" or "expanded"
+    mode = "compact",        -- "oneline", "compact" or "expanded"
     turn = 38,               -- the turn at the cursor (nil above it)
     role = "reply",          -- "prompt" or "reply"
     speaker = "Claude",      -- "You" or the agent's name

@@ -12,7 +12,7 @@ local function reset()
     end
   end
   view.state = {}
-  view.level = nil
+  view.kept_mode = nil
   view.layout = nil
 end
 
@@ -45,7 +45,7 @@ local function show(extra)
     TURNS,
     vim.tbl_extend("force", {
       name = "eunoe://test/" .. tostring(math.random(1e9)),
-      truncate = { chars = 300, open_latest = false },
+      truncate = { lines = 4, open_latest = false },
       layout = "right",
       layouts = require("eunoe.config").defaults.view,
       hints = true,
@@ -128,7 +128,7 @@ return {
   end,
   ["resize: the cursor stays on its word, open folds stay open"] = function()
     with_columns(200, function()
-      local win, buf = show({ mode = "default" })
+      local win, buf = show({ mode = "compact" })
       local st = view.state[buf]
       -- The second reply is truncated; open it and put the cursor in it.
       local fold = st.rendered.folds[#st.rendered.folds]
@@ -201,11 +201,33 @@ return {
       h.eq(vim.api.nvim_win_get_width(win), 83, "back to the normal width")
     end)
   end,
+  ["compact: the top layout wraps at the window's width, not at wrap"] = function()
+    with_columns(200, function()
+      local _, buf = show({ layout = "top" })
+      local st = view.state[buf]
+      h.eq(st.mode, "compact")
+      h.truthy(st.wrap > 80, "wider than the column layout's 80: " .. st.wrap)
+      h.truthy(widest_text(buf) <= st.wrap, "wrapped at " .. st.wrap)
+      h.truthy(widest_text(buf) > 80, "and uses the width")
+      local win = view.current()
+      view.set_mode(win, "expanded")
+      h.eq(view.state[buf].wrap, false, "expanded keeps the lines of a top layout")
+      view.close()
+    end)
+  end,
+  ["compact: truncate = false shows every line, wrapped"] = function()
+    with_columns(200, function()
+      local _, buf = show({ truncate = false })
+      h.eq(view.state[buf].mode, "compact")
+      h.eq(view.state[buf].rendered.folds, {})
+      view.close()
+    end)
+  end,
   ["hints: keys from the config, the mode on, help at the end"] = function()
     with_columns(200, function()
       local win = show()
       local text = hint_text(win)
-      h.truthy(text:find("^ o one%-line  O expanded  gz zoom  %]%] %[%[ turns  > quote  q close  R reload"), text)
+      h.truthy(text:find("^ o one%-line  p compact  O expanded  gz zoom  %]%] %[%[ turns  > quote  q close"), text)
       h.truthy(text:find("g%? help $"), text)
       view.close()
       local keys = vim.tbl_extend("force", require("eunoe.config").defaults.keys, {
@@ -236,7 +258,7 @@ return {
         end
         return out
       end
-      h.eq(on(), {})
+      h.eq(on(), { "compact" })
       view.set_mode(win, "oneline")
       h.eq(on(), { "one-line" })
       view.toggle_zoom(win)
@@ -245,13 +267,29 @@ return {
       h.truthy(vim.wo[win].winbar:find("eunoe"), "winbar set")
     end)
   end,
+  ["hints: the view.mode's label is marked as the default"] = function()
+    with_columns(200, function()
+      local _, buf = show()
+      local function defaults()
+        local out = {}
+        for _, item in ipairs((view.hint_items(view.state[buf], view.current()))) do
+          if item.default then
+            out[#out + 1] = item.text
+          end
+        end
+        return out
+      end
+      h.eq(defaults(), { "compact" })
+      view.close()
+    end)
+  end,
   ["hints: narrow windows drop hints from the end, help stays; off with hints = false"] = function()
     with_columns(200, function()
       local win = show()
       vim.api.nvim_win_set_width(win, 40)
       settle()
       local text = hint_text(win)
-      h.truthy(text:find("^ o one%-line  O expanded"), text)
+      h.truthy(text:find("^ o one%-line  p compact"), text)
       h.truthy(not text:find("close", 1, true), text)
       h.truthy(text:find("g? help", 1, true), text)
       h.truthy(vim.fn.strdisplaywidth(text) <= 40, text)

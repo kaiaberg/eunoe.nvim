@@ -174,7 +174,7 @@ function M.auto_open()
   M.open({ parent = true, focus = false })
 end
 
---- The split's mode, or switch it: "default", "oneline" or "expanded".
+--- The split's mode, or switch it: "compact", "oneline" or "expanded".
 --- Switching opens the split if it's closed.
 ---@param name string?
 ---@return string mode The mode (after switching).
@@ -185,15 +185,15 @@ function M.mode(name)
     if win then
       return view.mode(win)
     end
-    return view.level and view.mode_of(view.level) or config.options.view.mode
+    return view.kept_mode or config.options.view.mode
   end
   if not view.MODES[name] then
-    error(('eunoe.mode(): expected "default", "oneline" or "expanded", got %s'):format(vim.inspect(name)), 2)
+    error(('eunoe.mode(): expected "compact", "oneline" or "expanded", got %s'):format(vim.inspect(name)), 2)
   end
   if win then
     view.set_mode(win, name)
   else
-    view.level = view.MODES[name]
+    view.kept_mode = name
     M.open()
   end
   return name

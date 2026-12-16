@@ -5,7 +5,7 @@ local M = {}
 ---@class eunoe.Fold
 ---@field first integer First folded line (1-based).
 ---@field last integer Last folded line.
----@field chars integer Characters hidden in the fold.
+---@field lines integer Lines hidden in the fold.
 ---@field latest boolean? Part of the newest reply.
 ---@field section integer Index into `sections`.
 
@@ -30,47 +30,38 @@ local function is_fence(line)
   return line:match("^%s*```") or line:match("^%s*~~~")
 end
 
---- Where to cut `lines` so that roughly `limit` characters stay visible:
---- the number of lines to keep, or nil when nothing should be folded. The
---- cut lands at a line end, never inside a fenced code block (it moves
---- before the fence, or after it when the fence starts the text).
+--- Where to cut `lines` so that `limit` lines stay visible: the number of
+--- lines to keep, or nil when nothing should be folded. A fenced code block
+--- that the cut would split moves the cut before its fence, when there's
+--- text before the fence; a message that starts with the fence shows the
+--- first `limit` lines of it instead.
 ---@param lines string[]
 ---@param limit integer
 ---@return integer?
 function M.cut(lines, limit)
-  local total, in_fence, fence_start = 0, false, nil
-  for i, line in ipairs(lines) do
-    if is_fence(line) then
+  if #lines <= limit then
+    return nil
+  end
+  local keep = limit
+  local in_fence, fence_start = false, nil
+  for i = 1, limit do
+    if is_fence(lines[i]) then
       in_fence = not in_fence
-      fence_start = in_fence and i or fence_start
+      fence_start = in_fence and i or nil
     end
-    total = total + #line + 1
-    if total > limit then
-      local keep = i
-      if in_fence then
-        if fence_start > 1 then
-          keep = fence_start - 1
-        else
-          -- The text starts with the fence: keep it whole.
-          keep = nil
-          for j = i + 1, #lines do
-            if is_fence(lines[j]) then
-              keep = j
-              break
-            end
-          end
-          if not keep then
-            return nil
-          end
-        end
+  end
+  if in_fence then
+    for j = 1, fence_start - 1 do
+      if lines[j]:find("%S") then
+        keep = fence_start - 1
+        break
       end
-      -- Nothing (or only blank lines) left to fold.
-      for j = keep + 1, #lines do
-        if lines[j]:find("%S") then
-          return keep
-        end
-      end
-      return nil
+    end
+  end
+  -- Nothing (or only blank lines) left to fold.
+  for j = keep + 1, #lines do
+    if lines[j]:find("%S") then
+      return keep
     end
   end
   return nil
@@ -263,7 +254,7 @@ end
 
 --- Render turns into lines, with folds for long sections.
 ---@param turns eunoe.Turn[]
----@param opts { truncate: table|false, total: integer?, wrap: integer|false|nil, agent: string?, heading: eunoe.HeadingOpts?, icons: { prompt: string|false?, reply: string|false? }? }
+---@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, agent: string?, heading: eunoe.HeadingOpts?, icons: { prompt: string|false?, reply: string|false? }? }
 ---@return eunoe.Rendered
 function M.render(turns, opts)
   local hopts = opts.heading or {}
@@ -297,15 +288,13 @@ function M.render(turns, opts)
       add(l)
       out.line_info[#lines] = vim.tbl_extend("force", info[i], { section = #out.sections })
     end
-    if trunc then
-      local limit = trunc[role] or trunc.chars
-      local keep = limit and M.cut(body, limit)
+    if trunc and trunc.lines then
+      local keep = M.cut(body, trunc.lines)
       if keep then
-        local hidden = table.concat(body, "\n", keep + 1)
         out.folds[#out.folds + 1] = {
           first = first + keep,
           last = first + #body - 1,
-          chars = vim.fn.strchars(hidden),
+          lines = #body - keep,
           latest = latest or nil,
           section = #out.sections,
         }
@@ -424,8 +413,8 @@ function M.message_line(st, hd, width)
   return chunks
 end
 
---- Fold text: a message in one-line mode, or how much a truncation fold
---- hides.
+--- Fold text: a message in one-line mode, or how many lines a truncation
+--- fold hides.
 function M.foldtext()
   local st = M.state[vim.api.nvim_get_current_buf()]
   local start = vim.v.foldstart
@@ -441,7 +430,7 @@ function M.foldtext()
   if not fold then
     return vim.fn.foldtext()
   end
-  return { { ("… %s more characters (za to expand)"):format(group(fold.chars)), "EunoeTruncated" } }
+  return { { ("… %s more lines (za to expand)"):format(group(fold.lines)), "EunoeTruncated" } }
 end
 
 local function find_win(buf)
@@ -566,39 +555,37 @@ end
 ---@type table<string, boolean>
 M.LAYOUTS = { top = true, right = true }
 
---- The modes are fold levels: one line per message, the default
---- (messages open, long text folded), everything open.
-M.ONELINE, M.DEFAULT, M.EXPANDED = 0, 1, 2
-M.MODES = { oneline = M.ONELINE, default = M.DEFAULT, expanded = M.EXPANDED }
-M.MODE_ORDER = { "oneline", "default", "expanded" }
+--- The modes: one line per message, compact (messages open, long text cut
+--- to `truncate.lines`), everything open. Each is a fold level, and the
+--- compact mode's cut text is folded.
+M.ONELINE, M.COMPACT, M.EXPANDED = 0, 1, 2
+M.MODES = { oneline = M.ONELINE, compact = M.COMPACT, expanded = M.EXPANDED }
+M.MODE_ORDER = { "oneline", "compact", "expanded" }
 
 --- The mode of a fold level (`zr` can go past 2: still expanded).
 ---@param level integer
----@return "oneline"|"default"|"expanded"
+---@return "oneline"|"compact"|"expanded"
 function M.mode_of(level)
   if level <= M.ONELINE then
     return "oneline"
-  elseif level == M.DEFAULT then
-    return "default"
+  elseif level == M.COMPACT then
+    return "compact"
   end
   return "expanded"
 end
 
--- The fold level kept across reloads and reopening; nil until the mode
--- is first changed, so `view.mode` decides.
-M.level = nil
--- The mode a toggle goes back to.
-local previous = "default"
+-- The mode kept across reloads and reopening; nil until the mode is first
+-- set, so `view.mode` decides.
+M.kept_mode = nil
 
---- Set the fold level (the mode) of the eunoe window. In the default mode
---- the newest reply's truncation fold is opened (`truncate.open_latest`).
+--- Set the fold level of the eunoe window for a mode. In compact mode the
+--- newest reply's truncation fold is opened (`truncate.open_latest`).
 ---@param win integer
----@param level integer
-function M.set_level(win, level)
+---@param name "oneline"|"compact"|"expanded"
+function M.set_level(win, name)
   local st = M.state[vim.api.nvim_win_get_buf(win)]
-  vim.wo[win].foldlevel = level
-  M.level = level
-  if st and level == M.DEFAULT and st.open_latest then
+  vim.wo[win].foldlevel = M.MODES[name]
+  if st and name == "compact" and st.open_latest then
     vim.api.nvim_win_call(win, function()
       for _, f in ipairs(st.rendered.folds) do
         if f.latest then
@@ -649,9 +636,10 @@ end
 
 --- The mode of the eunoe window.
 ---@param win integer
----@return "oneline"|"default"|"expanded"
+---@return "oneline"|"compact"|"expanded"
 function M.mode(win)
-  return M.mode_of(vim.wo[win].foldlevel)
+  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  return st and st.mode or M.kept_mode or require("eunoe.config").options.view.mode
 end
 
 --- The heading of the message at a line: the last one at or above it.
@@ -679,7 +667,7 @@ end
 ---@field session string The session id.
 ---@field turns integer Turns shown.
 ---@field total integer Turns in the session.
----@field mode "oneline"|"default"|"expanded"
+---@field mode "oneline"|"compact"|"expanded"
 ---@field turn integer? Turn at the cursor.
 ---@field role "prompt"|"reply"? Message at the cursor.
 ---@field speaker string? Its speaker's name ("You", "Claude").
@@ -704,7 +692,7 @@ function M.status(buf)
     session = session.id or "",
     turns = st.turns,
     total = st.total,
-    mode = win and M.mode(win) or M.mode_of(M.level or M.MODES[st.mode] or M.DEFAULT),
+    mode = st.mode,
     turn = hd and hd.turn,
     role = hd and hd.role,
     speaker = hd and st.rendered.names[hd.role],
@@ -724,17 +712,32 @@ function M.update_status(buf)
   vim.api.nvim_exec_autocmds("User", { pattern = "EunoeStatus", modeline = false, data = status })
 end
 
+---- Make `name` the mode of the eunoe window, without moving the cursor.
+--- Compact mode renders differently (cut lines, wrapped at the window's
+--- width), so entering or leaving it renders the split again.
+---@param win integer
+---@param name "oneline"|"compact"|"expanded"
+function M.apply_mode(win, name)
+  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  M.kept_mode = name
+  if not st then
+    return
+  end
+  if (name == "compact") ~= (st.mode == "compact") then
+    M.rerender(win)
+  else
+    st.mode = name
+    M.set_level(win, name)
+  end
+end
+
 --- Switch the eunoe window to a mode. The cursor stays on its message:
 --- one-line mode fills the window, the other modes put the message at
 --- the top.
 ---@param win integer
----@param name "oneline"|"default"|"expanded"
+---@param name "oneline"|"compact"|"expanded"
 function M.set_mode(win, name)
-  local before = M.mode(win)
-  if before ~= name then
-    previous = before
-  end
-  M.set_level(win, M.MODES[name])
+  M.apply_mode(win, name)
   if name == "oneline" then
     fill(win)
   else
@@ -745,25 +748,7 @@ function M.set_mode(win, name)
   M.update_status(vim.api.nvim_win_get_buf(win))
 end
 
---- Switch to a mode, or back to the mode before it when it's on.
----@param win integer?
----@param name "oneline"|"expanded"
-function M.toggle_mode(win, name)
-  win = win or vim.api.nvim_get_current_win()
-  if M.mode(win) == name then
-    M.set_mode(win, previous ~= name and previous or "default")
-  else
-    M.set_mode(win, name)
-  end
-end
-
---- One line per message, and back.
----@param win integer?
-function M.toggle_oneline(win)
-  M.toggle_mode(win, "oneline")
-end
-
---- The next mode: one-line → default → expanded → one-line.
+--- The next mode: one-line → compact → expanded → one-line.
 ---@param win integer?
 function M.cycle_mode(win)
   win = win or vim.api.nvim_get_current_win()
@@ -787,7 +772,7 @@ local function apply_folds(win, st)
       vim.cmd(("%d,%dfold"):format(hd.line, hd.last))
     end
   end)
-  M.set_level(win, M.level or M.MODES[st.mode] or M.DEFAULT)
+  M.set_level(win, st.mode)
 end
 
 --- Default icons: nf-md-robot for agents without their own.
@@ -1195,12 +1180,16 @@ local function set_keymaps(buf, handlers, keys)
     M.jump(buf, -1)
   end, "eunoe: previous turn")
   map("n", "reload", handlers.reload, "eunoe: reload")
+  -- Mode keys set their mode; the current mode's key does nothing.
   map("n", "oneline", function()
-    M.toggle_mode(nil, "oneline")
-  end, "eunoe: one line per message, and back")
+    M.set_mode(vim.api.nvim_get_current_win(), "oneline")
+  end, "eunoe: one line per message")
+  map("n", "compact", function()
+    M.set_mode(vim.api.nvim_get_current_win(), "compact")
+  end, "eunoe: a few lines per message")
   map("n", "expanded", function()
-    M.toggle_mode(nil, "expanded")
-  end, "eunoe: everything open, and back")
+    M.set_mode(vim.api.nvim_get_current_win(), "expanded")
+  end, "eunoe: everything open")
   map("n", "cycle", function()
     M.cycle_mode()
   end, "eunoe: next mode")
@@ -1211,11 +1200,22 @@ local function set_keymaps(buf, handlers, keys)
     M.toggle_layout()
   end, "eunoe: switch the layout, top or right")
   map("n", "help", M.help, "eunoe: keys in :help")
-  -- Fold-level commands change the mode without an event: run them as
-  -- usual, then refresh the status.
-  for _, z in ipairs({ "zR", "zM", "zr", "zm" }) do
+  -- zR and zM are the expanded and one-line modes. zr and zm step the fold
+  -- level: run them as usual, then follow the level with the mode.
+  for z, name in pairs({ zR = "expanded", zM = "oneline" }) do
+    vim.keymap.set("n", z, function()
+      M.apply_mode(vim.api.nvim_get_current_win(), name)
+      M.update_status(buf)
+    end, { buffer = buf, silent = true, desc = "eunoe: " .. z .. " (and refresh the status)" })
+  end
+  for _, z in ipairs({ "zr", "zm" }) do
     vim.keymap.set("n", z, function()
       vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. z)
+      local win = vim.api.nvim_get_current_win()
+      local name = M.mode_of(vim.wo[win].foldlevel)
+      if name ~= M.mode(win) then
+        M.apply_mode(win, name)
+      end
       M.update_status(buf)
     end, { buffer = buf, silent = true, desc = "eunoe: " .. z .. " (and refresh the status)" })
   end
@@ -1344,10 +1344,22 @@ local function widths(win_width, left, wrap_opt, widest)
   return wrap, math.min(avail, math.max(wrap, widest or 0)) + 1, avail
 end
 
+--- The width the text is wrapped to: the layout's `wrap` (narrower when
+--- the window is). Compact mode also wraps a layout without one, at the
+--- window's text width, so that its lines can be counted as screen rows.
+---@return integer|false|nil
+local function render_wrap(win_width, left, wrap_opt, mode)
+  if mode == "compact" and not wrap_opt then
+    return math.max(1, win_width - (left and LEFT_COLS or 0) - 1)
+  end
+  return (widths(win_width, left, wrap_opt))
+end
+
 --- Whether the eunoe window needs rendering again at its width: the wrap
 --- or box width would change.
 local function stale(win, st)
-  local wrap, box_width = widths(vim.api.nvim_win_get_width(win), st.left, st.layouts[st.layout].wrap, st.widest)
+  local wrap = render_wrap(vim.api.nvim_win_get_width(win), st.left, st.layouts[st.layout].wrap, st.mode)
+  local _, box_width = widths(vim.api.nvim_win_get_width(win), st.left, st.layouts[st.layout].wrap, st.widest)
   return wrap ~= st.wrap or box_width ~= st.box_width
 end
 
@@ -1430,13 +1442,23 @@ end
 M.HINTS = {
   {
     keys = { "oneline" },
+    mode = "oneline",
     text = "one-line",
     on = function(st, win)
       return M.mode(win) == "oneline"
     end,
   },
   {
+    keys = { "compact" },
+    mode = "compact",
+    text = "compact",
+    on = function(st, win)
+      return M.mode(win) == "compact"
+    end,
+  },
+  {
     keys = { "expanded" },
+    mode = "expanded",
     text = "expanded",
     on = function(st, win)
       return M.mode(win) == "expanded"
@@ -1460,10 +1482,10 @@ local function esc(text)
   return (text:gsub("%%", "%%%%"))
 end
 
---- The hint items of a window: `{ key, text, on }`, keys from the config.
---- `layout` shows the layout in brackets, e.g. "layout[top]"; `help` goes
---- at the right end.
----@return { key: string, text: string, on: boolean }[] items, table? layout, { key: string, text: string }? help
+--- The hint items of a window: `{ key, text, on, default }`, keys from the
+--- config. `layout` shows the layout in brackets, e.g. "layout[top]"; `help`
+--- goes at the right end.
+---@return { key: string, text: string, on: boolean, default: boolean }[] items, table? layout, { key: string, text: string }? help
 function M.hint_items(st, win)
   local items = {}
   for _, hint in ipairs(M.HINTS) do
@@ -1474,7 +1496,13 @@ function M.hint_items(st, win)
       end
     end
     if #ks > 0 then
-      items[#items + 1] = { key = table.concat(ks, " "), text = hint.text, on = hint.on and hint.on(st, win) or false }
+      items[#items + 1] = {
+        key = table.concat(ks, " "),
+        text = hint.text,
+        on = hint.on and hint.on(st, win) or false,
+        -- The mode `view.mode` opens in: its label is underlined.
+        default = hint.mode ~= nil and hint.mode == require("eunoe.config").options.view.mode,
+      }
     end
   end
   local layout = st.keys.layout and { key = st.keys.layout, text = "layout[" .. st.layout .. "]", on = false } or nil
@@ -1500,6 +1528,9 @@ function M.winbar()
   end
   local function piece(item)
     local key_hl, text_hl = "EunoeHintKey", "EunoeHint"
+    if item.default then
+      text_hl = "EunoeHintDefault"
+    end
     if item.on then
       key_hl, text_hl = "EunoeHintOn", "EunoeHintOn"
     end
@@ -1573,9 +1604,10 @@ function M.show(turns, opts)
   local layout = opts.layout or M.layout or require("eunoe.config").options.view.layout
   local layouts = opts.layouts or require("eunoe.config").options.view
   local lopts = layouts[layout]
-  if win then
-    M.level = vim.wo[win].foldlevel
-  end
+  -- The mode is kept across reloads, layouts and closing; `view.mode` is
+  -- the first one.
+  local mode = M.kept_mode or opts.mode or require("eunoe.config").options.view.mode
+  M.kept_mode = mode
   -- Another layout: open the split again, and close this window below.
   local old_win
   if win and old and old.layout ~= layout then
@@ -1593,13 +1625,14 @@ function M.show(turns, opts)
   local win_width = layout == "right" and size or (win and vim.api.nvim_win_get_width(win) or vim.o.columns)
   -- Wrap at the layout's `wrap`, or narrower when the window is: lines
   -- Neovim wraps again are hard to read.
-  local wrap = widths(win_width, has_bar, lopts.wrap)
+  local wrap = render_wrap(win_width, has_bar, lopts.wrap, mode)
   local speakers = opts.speakers or {
     prompt = { hl = "EunoeUser" },
     reply = { hl = "EunoeAgent" },
   }
   local rendered = M.render(turns, {
-    truncate = opts.truncate,
+    -- Only compact mode cuts text into folds.
+    truncate = mode == "compact" and opts.truncate or false,
     total = opts.total,
     wrap = wrap,
     agent = opts.agent,
@@ -1656,7 +1689,7 @@ function M.show(turns, opts)
     heading_at = heading_at,
     speakers = speakers,
     heading = opts.heading,
-    mode = opts.mode,
+    mode = mode,
     style = style,
     left = has_bar,
     bar = type(opts.bar) == "string" and opts.bar ~= "" and opts.bar or nil,
@@ -1797,7 +1830,6 @@ function M.close()
     return
   end
   local prev = M.state[buf] and M.state[buf].prev_win
-  M.level = vim.wo[win].foldlevel
   if #vim.api.nvim_tabpage_list_wins(0) == 1 then
     vim.cmd("enew")
   else

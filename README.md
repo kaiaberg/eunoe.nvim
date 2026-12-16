@@ -128,8 +128,9 @@ from it, and use your Markdown plugins.
 | `]]` / `[[` | Next / previous turn |
 | `za`, `zo`, `zc` … | Open and close [truncated text](#long-prompts-and-replies) and messages |
 | `>` | Visual mode: [quote](#quoting-into-the-prompt) the selection into the prompt |
-| `o` | [One line per message](#modes-one-line-per-message-everything-open), and back |
-| `O` | Everything open, and back |
+| `o` | [One line per message](#modes-one-line-per-message-everything-open) |
+| `p` | [A few lines per message](#modes-one-line-per-message-everything-open) (the default) |
+| `O` | Everything open |
 | `gz` | Zoom the split to 90% of the screen, for long code lines, and back |
 | `gl` | Switch the [layout](#layouts): across the top, or a column at the right |
 | `R` | Reload, e.g. after the agent wrote more |
@@ -172,41 +173,49 @@ session again.
 
 ## Long prompts and replies
 
-Prompts and replies longer than 800 characters show their beginning; the
-rest sits in a closed fold:
+In compact mode (the default), prompts and replies longer than
+`truncate.lines` (4) lines show their first lines; the rest sits in a
+closed fold:
 
 ```
-… 1,615 more characters (za to expand)
+… 23 more lines (za to expand)
 ```
 
 The newest reply stays open, since it's usually the one you're answering
-(`zc` closes it). Code blocks are never cut in the middle.
+(`zc` closes it). Code blocks are never split: when the cut would fall
+inside one, the text before the block is shown instead, or, when the
+block starts the message, its first lines.
 
-Lines longer than 80 characters (or than the window is wide) are broken
-at spaces, so long paragraphs fold too. Code blocks and tables stay as they are, list items keep their
-indent, and quotes keep their `>`. Yanking with `y` copies these line
-breaks; quoting doesn't.
+Compact mode wraps text at the window's width, so a line is a screen
+row. In the column layout, lines longer than 80 characters are broken at
+spaces too, in every mode, so long paragraphs fold in compact mode. Code
+blocks and tables stay as they are, list items keep their indent, and
+quotes keep their `>`. Yanking with `y` copies these line breaks;
+quoting doesn't.
 
-Both are [configurable](#configuration): `truncate = false` and
-`view = { right = { wrap = false } }` turn them off.
+Both are [configurable](#configuration): `truncate = false` turns
+truncation off, and `view = { right = { wrap = false } }` turns the
+column's wrapping off.
 
 ## Modes: one line per message, everything open
 
-Every message is a fold, so the split has three modes, and they're just
-fold levels:
+Every message is a fold, so the split has three modes:
 
 | Mode | Shows | Keys |
 |---|---|---|
 | `oneline` | One line per message | `o`, `zM` |
-| `default` | Messages open, long text folded | |
+| `compact` | Messages open, long text cut to `truncate.lines` | `p`, `zm`, `zr` |
 | `expanded` | Everything open | `O`, `zR` |
 
-`o` and `O` switch to their mode, and back to the mode before when it's
-on. The cursor stays on its message. `keys.cycle` (unset by default,
-e.g. `"<Tab>"`) goes through the modes in this order. `:Eunoe mode
-oneline` and `require("eunoe").mode("oneline")` switch by name, and
-`view.mode` sets the mode the split opens in. After that, the mode is
-kept when you press `R` or open the split again.
+`o`, `p` and `O` switch to their mode; a key for the mode that's on does
+nothing. `view.mode` (compact by default) is the mode the split opens in,
+and its label in the hint line is underlined. The cursor stays on its
+message. `keys.cycle`
+(unset by default, e.g. `"<Tab>"`) goes through the modes in this order:
+one line, compact, expanded. `:Eunoe mode oneline` and
+`require("eunoe").mode("oneline")` switch by name, and `view.mode` sets
+the mode the split opens in. After that, the mode is kept when you press
+`R` or open the split again.
 
 One-line mode shows each message's heading and the start of its text.
 Use it to skim a long session or find a message, then open it with `o`
@@ -221,8 +230,7 @@ or `za`:
 Numbers and names are padded to the same width so the messages line up
 (`heading.pad`).
 
-Searching with `/` opens the messages that match. Lines are cut at
-the layout's `wrap` (80 columns in the column layout) or the window width. Expanded mode shows
+Searching with `/` opens the messages that match. Expanded mode shows
 everything, e.g. to read or search a whole session.
 
 ## Quoting into the prompt
@@ -252,7 +260,7 @@ quoted line is sent again.
 |---|---|
 | `:Eunoe` | Open the split, or close it |
 | `:Eunoe all` | Open the split with every turn, also when `turns` is set |
-| `:Eunoe mode [mode]` | Switch to `default`, `oneline` or `expanded`, or show the mode |
+| `:Eunoe mode [mode]` | Switch to `compact`, `oneline` or `expanded`, or show the mode |
 | `:Eunoe zoom` | Zoom the split, and back |
 | `:Eunoe layout [layout]` | Switch to `top` or `right`, or show the layout |
 | `:checkhealth eunoe` | Check the setup and the current session |
@@ -290,7 +298,7 @@ require("eunoe").setup({
       -- Width when zoomed (gz), for long code lines: a fraction or columns.
       zoom = 0.9,
       -- Break lines longer than this at spaces (not in code blocks or
-      -- tables), so long paragraphs can be truncated too. false keeps
+      -- tables), so long paragraphs fold in compact mode too. false keeps
       -- lines as they are.
       wrap = 80,
     },
@@ -321,8 +329,8 @@ require("eunoe").setup({
     -- The bar's character, in bar style and for messages folded to one
     -- line. false: no bar in bar style.
     bar = "▎",
-    -- The mode the split opens in: "default", "oneline" or "expanded".
-    mode = "default",
+    -- The mode the split opens in: "compact", "oneline" or "expanded".
+    mode = "compact",
   },
   -- Keys in the eunoe split (buffer-local). false leaves a key unmapped.
   keys = {
@@ -332,21 +340,18 @@ require("eunoe").setup({
     reload = "R",
     quote = ">", -- Visual mode
     oneline = "o", -- one line per message, and back
+    compact = "p", -- a few lines per message, and back
     expanded = "O", -- everything open, and back
     cycle = false, -- the next mode, e.g. "<Tab>"
     zoom = "gz", -- zoom the split, and back
     layout = "gl", -- switch the layout, top or right
     help = "g?", -- the keys in :help
   },
-  -- Long prompts and replies show their beginning; the rest goes into a
-  -- closed fold. false turns truncation off.
+  -- In compact mode, long prompts and replies show their first lines; the
+  -- rest goes into a closed fold. false turns truncation off.
   truncate = {
-    -- Characters to show before folding the rest. The cut lands at the
-    -- end of a line, and never inside a code block.
-    chars = 800,
-    -- Separate limits for prompts and replies; nil uses chars.
-    prompt = nil,
-    reply = nil,
+    -- Lines to show before folding the rest. A code block is never split.
+    lines = 4,
     -- Leave the newest reply unfolded.
     open_latest = true,
   },
@@ -399,11 +404,12 @@ overwrites a group a colorscheme or you set.
 | `EunoeTime` | The time on the prompt headings: linked to `Comment` |
 | `EunoeOneline` | The text in one-line mode: linked to `Normal` |
 | `EunoeFolded` | Closed folds in the split (it maps `Folded` to this): linked to `Normal` |
-| `EunoeTruncated` | The "… 1,615 more characters" line: linked to `Comment` |
+| `EunoeTruncated` | The "… 23 more lines" line: linked to `Comment` |
 | `EunoeWinBar` | The hint line (it maps `WinBar` and `WinBarNC` to this): linked to `Normal` |
 | `EunoeHint` | The hints' words: linked to `Comment` |
 | `EunoeHintKey` | The hints' keys: linked to `Special` |
 | `EunoeHintOn` | The current mode, and the zoom when it's on: linked to `Title` |
+| `EunoeHintDefault` | The mode `view.mode` opens in, when it's not on: linked to `Underlined` |
 
 ```lua
 vim.api.nvim_set_hl(0, "EunoeUser", { fg = "#7aa2f7", bold = true })
@@ -455,7 +461,7 @@ component in lualine, heirline or a plain `'statusline'`:
   session = "77044140-…",  -- the session id
   turns = 41,              -- turns shown
   total = 41,              -- turns in the session
-  mode = "default",        -- "oneline", "default" or "expanded"
+  mode = "compact",        -- "oneline", "compact" or "expanded"
   turn = 38,               -- the turn at the cursor (nil above it)
   role = "reply",          -- "prompt" or "reply"
   speaker = "Claude",      -- "You" or the agent's name
