@@ -217,6 +217,10 @@ function M.refresh()
   for name, target in pairs(M.links) do
     own(name, { link = target })
   end
+  -- Headings' plain text: `Normal`'s color, with nothing of the Markdown
+  -- highlights below it (a link's underline, say).
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  own("EunoeHeading", { fg = normal.fg, ctermfg = normal.ctermfg, nocombine = true })
   speaker("EunoeUser", M.USER_COLOR)
   for group, color in pairs(agents) do
     define_agent(group, color or nil)

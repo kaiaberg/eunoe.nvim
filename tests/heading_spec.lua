@@ -49,16 +49,32 @@ return {
     h.eq(tpl.spans(chunks), { { 0, 2 } })
   end,
   ["heading: numeric fields pad on the left, the others don't pad"] = function()
-    local pad = { fields = { [1] = 6, [2] = 8 } }
+    local pad = { ["#{n}/{total}"] = 6, ["{name}"] = 8 }
     h.eq(text("#{n}/{total} · {name}", ALL, pad), " #4/10 · You")
   end,
   ["heading: padding leaves an empty field out"] = function()
-    local chunks, widths = tpl.render("#{n} · {time}", { n = "4" }, { fields = { 6, 5 } })
+    local chunks, widths = tpl.render("#{n} · {time}", { n = "4" }, { ["#{n}"] = 6, ["{time}"] = 5 })
     h.eq(tpl.text(chunks), string.rep(" ", 4) .. "#4")
-    h.eq(widths, { [1] = 2 }, "unpadded widths of the fields shown")
+    h.eq(widths, { ["#{n}"] = 2 }, "unpadded widths of the fields shown")
+  end,
+  ["heading: the icon comes out of the text, with the space next to it"] = function()
+    local function split(fmt)
+      local chunks, icons = tpl.without_icons((tpl.render(fmt, ALL)))
+      return { tpl.text(chunks), icons }
+    end
+    -- Columns are bytes; the · is two.
+    h.eq(split("#{n} · {icon} {name} · {time}"), { "#4 · You · 09:30", { { col = 6, text = "I " } } })
+    h.eq(split("{icon} {name}"), { "You", { { col = 0, text = "I " } } })
+    h.eq(split("{name} {icon}"), { "You", { { col = 3, text = " I" } } })
+    h.eq(split("{name} {icon} · {n}"), { "You · 4", { { col = 4, text = "I " } } })
+    h.eq(split("{n} · {icon} · {name}"), { "4 · You", { { col = 5, text = "I · " } } }, "a field of its own")
+    h.eq(split("{n} · {icon}"), { "4", { { col = 1, text = " · I" } } })
+    h.eq(split("{icon}"), { "", { { col = 0, text = "I" } } })
+    h.eq(split("{name}"), { "You", {} })
   end,
   ["heading: unknown placeholders are reported"] = function()
     h.eq(tpl.unknown("{n} {nope} {time} {nope}"), { "nope" })
+    h.eq(tpl.unknown("{foo_bar} {in-put} {}"), { "foo_bar", "in-put", "" }, "anything in braces")
     h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {model} {input} {output}"), {})
   end,
   ["heading: optional [groups] go when their placeholders are empty"] = function()

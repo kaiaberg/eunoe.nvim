@@ -115,31 +115,34 @@ end
 
 local parsed = {}
 
---- A template split into fields (cached), each `{ items, ph, numeric }`:
---- `ph` when it has placeholders, `numeric` when one of them is a number.
+--- A template split into fields (cached), each `{ src, items, ph, numeric }`:
+--- `src` is its template text, `ph` is set when it has placeholders,
+--- `numeric` when one of them is a number.
 ---@param fmt string
----@return { items: table[], ph: boolean, numeric: boolean }[]
+---@return { src: string, items: table[], ph: boolean, numeric: boolean }[]
 function M.parse(fmt)
   if parsed[fmt] then
     return parsed[fmt]
   end
   local fields = {}
   for _, raw in ipairs(vim.split(fmt, SEP, { plain = true })) do
-    local items = parse_field(vim.trim(raw))
+    local src = vim.trim(raw)
+    local items = parse_field(src)
     if #items > 0 then
-      fields[#fields + 1] = { items = items, ph = has_ph(items), numeric = numeric(items) }
+      fields[#fields + 1] = { src = src, items = items, ph = has_ph(items), numeric = numeric(items) }
     end
   end
   parsed[fmt] = fields
   return fields
 end
 
---- The placeholders in a template that aren't known.
+--- The placeholders in a template that aren't known: anything else in
+--- braces, so typos like `{modle}` or `{foo_bar}` don't pass as text.
 ---@param fmt string
 ---@return string[]
 function M.unknown(fmt)
   local bad = {}
-  for name in fmt:gmatch("{(%w+)}") do
+  for name in fmt:gmatch("{([^{}]*)}") do
     if not M.PLACEHOLDERS[name] and not vim.tbl_contains(bad, name) then
       bad[#bad + 1] = name
     end
@@ -197,7 +200,7 @@ local function trim(chunks)
     local from, to = pos + 1, pos + #c.text
     local a, b = math.max(from, first), math.min(to, last)
     if a <= b then
-      out[#out + 1] = { text = c.text:sub(a - pos, b - pos), speaker = c.speaker }
+      out[#out + 1] = { text = c.text:sub(a - pos, b - pos), speaker = c.speaker, icon = c.icon }
     end
     pos = to
   end
@@ -222,7 +225,8 @@ local function render_items(items, values, out)
       local v = values[it.ph]
       if v and v ~= "" then
         any = true
-        out[#out + 1] = { text = v, speaker = (it.bold or SPEAKER[it.ph]) or nil }
+        local speaker = (it.bold or SPEAKER[it.ph]) or nil
+        out[#out + 1] = { text = v, speaker = speaker, icon = it.ph == "icon" or nil }
       end
     else
       local inner = {}
@@ -241,17 +245,17 @@ end
 --- Render a template.
 ---
 --- `values` gives each placeholder's text; a missing or empty one is
---- empty. `pad.fields` gives the width to pad each field to, by its index
---- in the template; only numeric fields pad, on the left, so the numbers
---- line up.
+--- empty. `pad` gives the width to pad each field to, by its template
+--- text, so only equal fields of two templates share a width; only numeric
+--- fields pad, on the left, so the numbers line up.
 ---@param fmt string
 ---@param values table<string, string?>
----@param pad { fields: table<integer, integer>? }?
----@return { text: string, speaker: boolean? }[] chunks
----@return table<integer, integer> widths Each shown field's width, unpadded, by its index.
+---@param pad table<string, integer>?
+---@return { text: string, speaker: boolean?, icon: boolean?, sep: boolean? }[] chunks
+---@return table<string, integer> widths Each shown field's width, unpadded, by its template text.
 function M.render(fmt, values, pad)
   local chunks, widths, shown = {}, {}, false
-  for i, field in ipairs(M.parse(fmt)) do
+  for _, field in ipairs(M.parse(fmt)) do
     local fc = {}
     local any = render_items(field.items, values, fc)
     if not field.ph or any then
@@ -260,13 +264,13 @@ function M.render(fmt, values, pad)
       for _, c in ipairs(fc) do
         w = w + width_of(c.text)
       end
-      widths[i] = w
-      local want = pad and pad.fields and pad.fields[i]
+      widths[field.src] = math.max(widths[field.src] or 0, w)
+      local want = pad and pad[field.src]
       if field.numeric and want and w < want then
         table.insert(fc, 1, { text = string.rep(" ", want - w) })
       end
       if shown then
-        chunks[#chunks + 1] = { text = " " .. SEP .. " " }
+        chunks[#chunks + 1] = { text = " " .. SEP .. " ", sep = true }
       end
       vim.list_extend(chunks, fc)
       shown = true
@@ -284,6 +288,39 @@ function M.text(chunks)
     all[#all + 1] = c.text
   end
   return table.concat(all)
+end
+
+--- Take the icons out of chunks: they're drawn as virtual text, so that
+--- searching and yanking a heading don't see them. Each icon takes along
+--- the space next to it (or the separator, when it's a field of its own),
+--- so the text left reads as if there was no icon.
+---@param chunks { text: string, speaker: boolean?, icon: boolean?, sep: boolean? }[]
+---@return { text: string, speaker: boolean? }[] chunks The buffer's text.
+---@return { col: integer, text: string }[] icons Where to draw them (0-based byte column).
+function M.without_icons(chunks)
+  local all = vim.deepcopy(chunks)
+  local out, icons, col = {}, {}, 0
+  for i, c in ipairs(all) do
+    if not c.icon then
+      out[#out + 1] = c
+      col = col + #c.text
+    else
+      local prev, nxt, text = out[#out], all[i + 1], c.text
+      if nxt then
+        local alone = nxt.sep and (not prev or prev.sep)
+        local taken = alone and nxt.text or nxt.text:match("^%s*")
+        nxt.text = nxt.text:sub(#taken + 1)
+        text = text .. taken
+      elseif prev then
+        local taken = prev.sep and prev.text or prev.text:match("%s*$")
+        prev.text = prev.text:sub(1, #prev.text - #taken)
+        col = col - #taken
+        text = taken .. text
+      end
+      icons[#icons + 1] = { col = col, text = text }
+    end
+  end
+  return out, icons
 end
 
 --- The byte ranges, `{ from, to }` (0-based, `to` exclusive), of the

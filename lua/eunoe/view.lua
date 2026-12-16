@@ -15,6 +15,7 @@ local M = {}
 ---@field line integer 1-based line of the heading.
 ---@field turn integer Turn number.
 ---@field role "prompt"|"reply"
+---@field icons { col: integer, text: string }[] The speaker's icon as virtual text, with its space: 0-based byte column and text.
 ---@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
 ---@field values table<string, string?> The template's values for this heading.
 ---@field last integer Last line of the message fold (the blank line after the message included).
@@ -23,8 +24,8 @@ local M = {}
 ---@class eunoe.Rendered
 ---@field lines string[]
 ---@field formats table<string, string> The heading template of each role.
----@field field_widths table<integer, integer> Widest shown field of the template, by its index (one-line padding).
----@field heading_width integer Widest heading, in columns (one-line padding).
+---@field field_widths table<string, integer> Widest shown text of each template field, by the field's template text (one-line padding).
+---@field heading_width integer Widest heading with its numbers padded, in columns (one-line padding).
 ---@field folds eunoe.Fold[]
 ---@field headings eunoe.Heading[]
 ---@field sections { turn: integer, role: "prompt"|"reply", first: integer, last: integer, text: string, lines: string[] }[]
@@ -192,9 +193,10 @@ function M.tokens(n)
   return ("%.1fM"):format(n / 1000000)
 end
 
---- The values of a heading's template for one message of a turn. The
---- time is the prompt's, or the reply's when the turn has no prompt; the
---- rest (duration, model, tokens) is the reply's.
+--- The values of a heading's template for one message of a turn. The time
+--- is when the prompt was sent or the reply finished. Duration, model and
+--- tokens are the reply's; the model goes without the agent's name in front
+--- (`claude-opus-5-5` is `opus-5-5`), which the heading shows already.
 ---@param turn eunoe.Turn
 ---@param role "prompt"|"reply"
 ---@param name string
@@ -203,12 +205,14 @@ end
 ---@return table<string, string?>
 function M.heading_values(turn, role, name, icon, total)
   local v = { n = tostring(turn.n), total = tostring(total), name = name, icon = icon or nil }
-  if role == "prompt" or not turn.prompt then
+  if role == "prompt" then
     v.time = M.clock(turn.time)
-  end
-  if role == "reply" then
+  else
+    -- Without a prompt, the turn's time is the reply's.
+    v.time = M.clock(turn.reply_time or (not turn.prompt and turn.time or nil))
     v.duration = M.duration(turn.duration_ms)
-    v.model = turn.model
+    local prefix = name:lower() .. "-"
+    v.model = turn.model and vim.startswith(turn.model, prefix) and turn.model:sub(#prefix + 1) or turn.model
     v.input = M.tokens(turn.input_tokens)
     v.output = M.tokens(turn.output_tokens)
   end
@@ -269,13 +273,13 @@ function M.render(turns, opts)
   local function section(turn, role, text, latest)
     local values = M.heading_values(turn, role, names[role], icons[role], total)
     local chunks, widths = tpl.render(formats[role], values)
-    local line = tpl.text(chunks)
-    add(line)
-    for i, w in pairs(widths) do
-      out.field_widths[i] = math.max(out.field_widths[i] or 0, w)
+    local plain, drawn = tpl.without_icons(chunks)
+    add(tpl.text(plain))
+    for src, w in pairs(widths) do
+      out.field_widths[src] = math.max(out.field_widths[src] or 0, w)
     end
-    out.heading_width = math.max(out.heading_width, width_of(line))
-    local heading = { line = #lines, turn = turn.n, role = role, spans = tpl.spans(chunks), values = values }
+    local heading =
+      { line = #lines, turn = turn.n, role = role, icons = drawn, spans = tpl.spans(plain), values = values }
     out.headings[#out.headings + 1] = heading
     local source = vim.split(text, "\n", { plain = true })
     local body, info = M.wrap(source, opts.wrap)
@@ -324,6 +328,12 @@ function M.render(turns, opts)
       reply = reply .. "\n\n_(interrupted)_"
     end
     section(turn, "reply", reply, latest)
+  end
+  -- Padding the numbers can make another heading the widest, so measure the
+  -- padded headings, once all field widths are known.
+  for _, hd in ipairs(out.headings) do
+    local padded = tpl.text((tpl.render(formats[hd.role], hd.values, out.field_widths)))
+    out.heading_width = math.max(out.heading_width, width_of(padded))
   end
   return out
 end
@@ -380,7 +390,7 @@ function M.message_line(st, hd, width)
   local sp = st.speakers[hd.role]
   local h = st.heading or {}
   local r = st.rendered
-  local pad = h.pad ~= false and { fields = r.field_widths } or nil
+  local pad = h.pad ~= false and r.field_widths or nil
   local chunks = tpl.render(r.formats[hd.role], hd.values, pad)
   local shown = width_of(tpl.text(chunks))
   if pad and shown < r.heading_width then
@@ -584,9 +594,6 @@ function M.set_level(win, name)
   end
 end
 
---- Scroll `win` so that its lines fill the window, with as many as fit
---- above the end of the buffer, keeping the cursor visible. Without this,
---- one-line mode at the end of the buffer shows one line and empty space.
 --- The highest top line that still shows the end of the buffer at the
 --- bottom of the window (1 when everything fits).
 ---@param win integer
@@ -609,8 +616,9 @@ local function end_top(win)
   end)
 end
 
---- Fill the window from the end: when the view is above the end of the
---- buffer, scroll so the end is at the bottom.
+--- When there are empty rows under the end of the buffer, scroll so the end
+--- is at the bottom of the window. Without this, one-line mode at the end
+--- of the buffer shows one line and empty space.
 ---@param win integer
 local function fill(win)
   local top = end_top(win)
@@ -700,7 +708,7 @@ function M.update_status(buf)
   vim.api.nvim_exec_autocmds("User", { pattern = "EunoeStatus", modeline = false, data = status })
 end
 
----- Make `name` the mode of the eunoe window, without moving the cursor.
+--- Make `name` the mode of the eunoe window, without moving the cursor.
 --- Compact mode renders differently (cut lines, wrapped at the window's
 --- width), so entering or leaving it renders the split again.
 ---@param win integer
@@ -719,12 +727,15 @@ function M.apply_mode(win, name)
   end
 end
 
---- Switch the eunoe window to a mode. The cursor stays on its message:
---- one-line mode fills the window, the other modes put the message at
---- the top.
+--- Switch the eunoe window to a mode; nothing happens when it's on already.
+--- The cursor stays on its message: one-line mode fills the window, the
+--- other modes put the message at the top.
 ---@param win integer
 ---@param name "oneline"|"compact"|"expanded"
 function M.set_mode(win, name)
+  if M.mode(win) == name then
+    return
+  end
   M.apply_mode(win, name)
   if name == "oneline" then
     fill(win)
@@ -814,7 +825,8 @@ local function is_separator(rendered, hd, lnum)
 end
 
 --- Color the headings' speaker parts (`{icon}`, `{name}` and `**bold**`
---- spans, see |eunoe.heading|). In box style, also the top border's fill
+--- spans, see `eunoe.heading`) and keep Markdown out of the rest of the
+--- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons. In box style, also the top border's fill
 --- after the heading and the bottom border over the blank line after each
 --- message; the left side is in 'statuscolumn' (|M.statuscolumn()|).
 ---@param buf integer
@@ -838,7 +850,11 @@ function M.decorate(buf, rendered, speakers, deco)
         priority = 199,
       })
       -- `eol` text starts one column after the line: that's the space.
-      local fill = math.max(1, width - (1 + width_of(rendered.lines[h.line])) - 1)
+      local used = 1 + width_of(rendered.lines[h.line])
+      for _, icon in ipairs(h.icons) do
+        used = used + width_of(icon.text)
+      end
+      local fill = math.max(1, width - used - 1)
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
         virt_text = { { string.rep("─", fill), sp.hl } },
         virt_text_pos = "eol",
@@ -856,7 +872,26 @@ function M.decorate(buf, rendered, speakers, deco)
         })
       end
     end
-    -- Above Treesitter's colors (priority 100).
+    -- Above Treesitter's colors and conceals (priority 100).
+    local line = rendered.lines[h.line]
+    vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { end_col = #line, hl_group = "EunoeHeading", priority = 150 })
+    -- Nothing can undo a conceal, but a mark above it can conceal the
+    -- character with itself.
+    for col, char in line:gmatch("()([%[%]%*_`~<>\\])") do
+      vim.api.nvim_buf_set_extmark(buf, ns, row, col - 1, {
+        end_col = col,
+        conceal = char,
+        hl_group = "EunoeHeading",
+        priority = 160,
+      })
+    end
+    for _, icon in ipairs(h.icons) do
+      vim.api.nvim_buf_set_extmark(buf, ns, row, icon.col, {
+        virt_text = { { icon.text, sp.hl } },
+        virt_text_pos = "inline",
+        priority = 200,
+      })
+    end
     for _, s in ipairs(h.spans) do
       vim.api.nvim_buf_set_extmark(buf, ns, row, s[1], { end_col = s[2], hl_group = sp.hl, priority = 200 })
     end
@@ -1190,10 +1225,6 @@ local function set_keymaps(buf, handlers, keys)
   map("x", "quote", M.quote_visual, "eunoe: quote into the prompt")
 end
 
---- Put the cursor on the newest reply's heading, at the top of the
---- window. A reply shorter than the window would leave empty space below
---- it, so earlier messages fill the window above it instead, with the end
---- of the buffer at the bottom; a longer one keeps its heading at the top.
 --- Open the split at its end: the end of the newest message is at the bottom
 --- of the window, also when the message is taller than the window. The
 --- cursor goes to its heading when that is on screen, else to the top line.

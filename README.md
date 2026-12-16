@@ -89,16 +89,16 @@ eunoe finds from where you run it.
 
 ## Usage
 
-Press `Ctrl+G` in Claude Code and run `:Eunoe`. A split opens on the
-right with every turn of the session, newest at the bottom, scrolled to
-the latest reply. Your cursor stays in the prompt; `Ctrl-w l` takes you
+Press `Ctrl+G` in Claude Code and run `:Eunoe`. A split opens across
+the top with every turn of the session, newest at the bottom, scrolled to
+the latest reply. Your cursor stays in the prompt; `Ctrl-w k` takes you
 to the split to use its keys or quote from it:
 
 ```
-╭─ 6 · You ─────────────────────────────────────────── 09:30
+╭─ #6/12 · You · 09:30 ───────────────────────────────────────
 │ Can you make the parser skip system reminders?
 ╰────────────────────────────────────────────────────────────
-╭─ 6 · Claude ────────────────────────────────────────────────
+╭─ #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31 ─────────────────
 │ Yes. Three changes:
 │
 │ 1. …
@@ -108,7 +108,8 @@ to the split to use its keys or quote from it:
 Turns are numbered, so "turn 6, point 2" means the same thing to you and
 the agent. Each message sits in a box in its speaker's
 [color](#colors) (gray for you, orange for Claude). Each heading has an
-icon (left out in these examples), and your prompts show their time. The
+icon (left out in these examples) and a time: when you sent the prompt,
+or when the reply finished, with its model and how long it took. The
 box is open on the right, so long code lines don't break it, and it
 needs no extra lines: its top is the heading, its bottom the blank line
 between messages. `view = { style = "bar" }` shows a bar next to each
@@ -116,9 +117,10 @@ message instead. What the headings show is a
 [template](#heading-format).
 
 The box is drawn on top of the text, and the heading line is the text of
-the heading itself (`#6/12 · You · 09:30`), so `/#6/` finds turn 6. The
-headings aren't Markdown `#` headings, so Markdown
-renderers like
+the heading itself (`#6/12 · You · 09:30`), so `/#6\/` finds turn 6. The
+icon is drawn on top too, so searching skips it and yanking doesn't copy
+it. The headings aren't Markdown `#` headings,
+so Markdown renderers like
 [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim)
 leave them alone. The rest is plain read-only Markdown: search it, yank
 from it, and use your Markdown plugins.
@@ -222,9 +224,9 @@ Use it to skim a long session or find a message, then open it with `o`
 or `za`:
 
 ```
-#6/12 · You · 09:30  Can you make the parser skip system reminders?
-#6/12 · Claude       Yes. Three changes: skip the tags, keep the order…
-#7/12 · You · 09:41  Why drop empty turns?
+#6/12 · You · 09:30                        Can you skip system reminders?
+#6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
+#7/12 · You · 09:41                        Why drop empty turns?
 ```
 
 Numbers are padded to the same width, and the headings too, so the
@@ -392,9 +394,9 @@ both. Placeholders are in braces:
 | `{total}` | The turns in the session | yes | yes |
 | `{icon}` | The speaker's icon | yes | yes |
 | `{name}` | "You", or the agent's name | yes | yes |
-| `{time}` | The prompt's time, or the reply's when there's no prompt | yes | when there's no prompt |
+| `{time}` | When the prompt was sent, or the reply finished: `09:30` today, `Nov 10 09:30` before | yes | yes |
 | `{duration}` | How long the reply took, e.g. `45s`, `3m 12s` | | yes |
-| `{model}` | The reply's model | | yes |
+| `{model}` | The reply's model, without the agent's name in front, e.g. `opus-5-5` | | yes |
 | `{input}` | The input tokens of the reply's requests, cache included, e.g. `21.2k` | | yes |
 | `{output}` | The output tokens of the reply's requests, e.g. `240` | | yes |
 
@@ -422,6 +424,23 @@ format = "**#{n}** {name} [{model}] · {output} out"
 `setup()` warns about unknown options and wrong values, and
 `:checkhealth eunoe` lists them again.
 
+### Upgrading from 0.6
+
+The split now opens across the top, in compact mode. For a column at the
+right, as before, set `view = { layout = "right" }`. These options
+changed:
+
+| 0.6 | Now |
+|---|---|
+| `view.width` | `view.right.width` |
+| `view.zoom` | `view.right.zoom`, `view.top.zoom` |
+| `view.wrap` | `view.right.wrap`, `view.top.wrap` |
+| `view.mode = "default"` | `view.mode = "compact"` |
+| `truncate.chars`, `truncate.prompt`, `truncate.reply` | `truncate.lines` (lines, not characters) |
+| `heading.number`, `heading.separator`, `heading.names`, `heading.time` | [`heading.format`](#heading-format) |
+
+The `EunoeTime` highlight group is gone: the time is part of the heading.
+
 ## Colors
 
 The split uses these highlight groups. Colorschemes can set them, and so
@@ -433,6 +452,7 @@ overwrites a group a colorscheme or you set.
 | `EunoeUser` | Your prompts' headings and boxes: slate gray `#8A93A6`, adjusted |
 | `EunoeAgent` | Agents without a color of their own: linked to `Title` |
 | `EunoeAgentClaude` | Claude Code's replies: Claude's orange `#D97757`, adjusted |
+| `EunoeHeading` | The plain text of the headings: `Normal`'s color |
 | `EunoeOneline` | The text in one-line mode: linked to `Normal` |
 | `EunoeFolded` | Closed folds in the split (it maps `Folded` to this): linked to `Normal` |
 | `EunoeTruncated` | The "… 23 more lines" line: linked to `Comment` |
@@ -467,7 +487,9 @@ eunoe.zoom()              -- zoom the split, and back
 eunoe.layout("right")     -- switch the layout; eunoe.layout() returns it
 
 -- The current session's turns, oldest first, for pickers and other
--- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" }.
+-- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" },
+-- and when known reply_time, duration_ms, model, input_tokens and
+-- output_tokens.
 eunoe.turns({ n = 5 }, function(turns, session)
   -- session: { id, pid, reader, transcript, … }
 end)
@@ -569,6 +591,8 @@ require("eunoe").register_reader("myagent", {
   -- Parse a transcript (whatever detect put there) into turns, then call
   -- cb(turns), or cb(nil, err). A missing transcript: cb(nil, "ENOENT: …").
   read = function(transcript, cb)
+    -- Optional per turn, for the headings: time and reply_time (ISO, UTC),
+    -- duration_ms, model, input_tokens, output_tokens.
     cb({ { n = 1, prompt = "…", reply = "…" } })
   end,
   -- Optional: label = "My Agent" (for messages), speaker = "Mine" (name

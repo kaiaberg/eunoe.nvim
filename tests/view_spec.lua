@@ -220,7 +220,7 @@ return {
       agent = "Bot",
       speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent", icon = false } },
     })
-    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "#1/1 · U You", "Hi", "", "#1/1 · Bot", "Hello", "" })
+    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "#1/1 · You", "Hi", "", "#1/1 · Bot", "Hello", "" })
     local got = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
       if m[4].hl_group then
@@ -228,10 +228,30 @@ return {
       end
     end
     h.eq(got, {
-      { 0, 8, 9, "EunoeUser" },
-      { 0, 10, 13, "EunoeUser" },
+      { 0, 0, 11, "EunoeHeading" },
+      { 0, 8, 11, "EunoeUser" },
+      { 3, 0, 11, "EunoeHeading" },
       { 3, 8, 11, "EunoeAgent" },
     })
+    local icons = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
+      if m[4].virt_text then
+        icons[#icons + 1] = { m[2], m[3], m[4].virt_text_pos, m[4].virt_text }
+      end
+    end
+    h.eq(icons, { { 0, 8, "inline", { { "U ", "EunoeUser" } } } }, "the icon is virtual text")
+    reset()
+  end,
+  ["show: brackets in a heading aren't concealed as a Markdown link"] = function()
+    reset()
+    local _, buf = show({ { n = 1, reply = "Hello", model = "opus" } }, { heading = { format = "{n} [{model}]" } })
+    local got = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
+      if m[4].conceal then
+        got[#got + 1] = { m[2], m[3], m[4].end_col, m[4].conceal }
+      end
+    end
+    h.eq(got, { { 0, 2, 3, "[" }, { 0, 7, 8, "]" } }, "concealed with themselves")
     reset()
   end,
   ["render: the heading format comes from the options"] = function()
@@ -253,6 +273,7 @@ return {
       prompt = "Hi",
       reply = "Yo",
       time = "2026-11-11T09:30:00Z",
+      reply_time = "2026-11-11T09:33:00Z",
       duration_ms = 192000,
       model = "claude-opus-5-5",
       input_tokens = 21200,
@@ -260,10 +281,14 @@ return {
     }
     local r = view.render({ turn }, {
       truncate = false,
+      agent = "Claude",
       heading = { format = "{time} · {duration} · {model} · {input} in · {output} out" },
     })
     h.eq(r.lines[1], view.clock("2026-11-11T09:30:00Z"))
-    h.eq(r.lines[4], "3m 12s · claude-opus-5-5 · 21.2k in · 240 out")
+    h.eq(r.lines[4], view.clock("2026-11-11T09:33:00Z") .. " · 3m 12s · opus-5-5 · 21.2k in · 240 out")
+    turn.model = "other-model"
+    r = view.render({ turn }, { truncate = false, agent = "Claude", heading = { format = "{model}" } })
+    h.eq(r.lines[4], "other-model", "only the agent's own name goes")
   end,
   ["duration and tokens: how long, how many"] = function()
     h.eq({ view.duration(45000), view.duration(192000), view.duration(3900000), view.duration(nil) }, {
@@ -325,6 +350,32 @@ return {
     })
     st.heading = { pad = false }
     h.eq({ row(1), row(2) }, { "#9/10 · You · " .. t1 .. "  a", "#9/10 · Claude  b" })
+  end,
+  ["oneline: the messages line up when padding a number makes the widest heading"] = function()
+    local function columns(turns, format)
+      local r = view.render(turns, { truncate = false, agent = "Claude", heading = { format = format } })
+      local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
+      return vim.tbl_map(function(hd)
+        local row = ""
+        for _, c in ipairs(view.message_line(st, hd, 90)) do
+          row = row .. c[1]
+        end
+        return vim.fn.strdisplaywidth(row:sub(1, row:find("TEXT") - 1))
+      end, r.headings)
+    end
+    local turns = {
+      { n = 9, prompt = "TEXT", reply = "TEXT", model = "a-long-model-name" },
+      { n = 10, prompt = "TEXT", reply = "TEXT", model = "m" },
+    }
+    local want = #"10 · Claude [a-long-model-name]  " - 1 -- the · is two bytes
+    h.eq(columns(turns, "{n} · {name} [{model}]"), { want, want, want, want })
+    -- Fields that differ don't share a width: nothing pads the 5 here.
+    local r = view.render({ { n = 1, prompt = "a", reply = "b", output_tokens = 5 } }, {
+      truncate = false,
+      heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
+    })
+    local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
+    h.eq(view.message_line(st, r.headings[2], 90)[3][1], "5")
   end,
   ["clock: local time today, with the date before"] = function()
     local t = view.epoch("2026-11-11T09:30:00.123Z")
@@ -498,6 +549,12 @@ return {
     end
     vim.cmd("normal O")
     h.eq(view.mode(win), "expanded", "O again: still expanded")
+    -- It doesn't scroll either.
+    vim.fn.winrestview({ topline = 1 })
+    vim.api.nvim_win_set_cursor(win, { 4, 0 })
+    local before = vim.fn.winsaveview()
+    vim.cmd("normal O")
+    h.eq(vim.fn.winsaveview(), before, "O again: the view stays")
     vim.cmd("normal o")
     h.eq(view.mode(win), "oneline")
     vim.cmd("normal o")
@@ -712,15 +769,19 @@ return {
       local _, buf = view.current()
       h.eq(vim.api.nvim_buf_get_name(buf), "eunoe://claude/abc-123")
       local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-      h.truthy(text:find("#2/2 · .-You · .-\nsay hi again"), text)
-      h.truthy(text:find("#2/2 · .-Claude\n"), text)
+      h.truthy(text:find("#2/2 · You · .-\nsay hi again"), text)
+      h.truthy(text:find("#2/2 · Claude · .-\nHi again!"), text)
       local groups = {}
       for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
         if m[4].hl_group then
           groups[m[4].hl_group] = true
         end
       end
-      h.eq(groups, { EunoeUser = true, EunoeAgentClaude = true }, "the speakers' icons and names")
+      h.eq(
+        groups,
+        { EunoeHeading = true, EunoeUser = true, EunoeAgentClaude = true },
+        "the headings, and the speakers' icons and names"
+      )
       vim.cmd("Eunoe")
       h.eq(view.current(), nil, "second :Eunoe closes")
       -- After a /clear: the sessions file points at an id without transcript.

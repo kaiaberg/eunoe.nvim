@@ -65,16 +65,16 @@ format looks changed.
 ==============================================================================
 3. THE CONVERSATION SPLIT                                        *eunoe-split*
 
-|:Eunoe| opens a vertical split on the right with every turn of the
-session (or the last few, |eunoe-config-turns|), newest at the bottom,
-scrolled to the latest reply. Your cursor stays where it was, e.g. in the
-prompt; go to the split with |CTRL-W_l| to use its keys or quote from it
+|:Eunoe| opens a split across the top with every turn of the session (or
+the last few, |eunoe-config-turns|), newest at the bottom, scrolled to the
+latest reply. Your cursor stays where it was, e.g. in the prompt; go to
+the split with |CTRL-W_k| to use its keys or quote from it
 (or set |eunoe-config-view| `focus`). Each message sits in a box with a
 heading: >
-  ╭─ #6/12 · You · 09:30 ─────────────────────────────────────
+  ╭─ #6/12 · You · 09:30 ───────────────────────────────────────
   │ Can you make the parser skip system reminders?
   ╰────────────────────────────────────────────────────────────
-  ╭─ #6/12 · Claude ──────────────────────────────────────────
+  ╭─ #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31 ─────────────────
   │ Yes. Three changes: …
   ╰────────────────────────────────────────────────────────────
 <
@@ -82,20 +82,22 @@ The numbers let you and the agent mean the same turn ("turn 6, point 2").
 The reply heading names the agent ("Agent" if its reader gives no name).
 Each heading has an icon before the name (left out in these examples).
 Icons and names are in the speaker's color (|eunoe-highlights|); the rest
-of the heading is plain, and the prompt's heading shows its time. The box
+of the heading is plain. The time is when you sent the prompt, or when the
+reply finished; a reply also shows its model and how long it took. The box
 is open on the right, so long code lines don't break it. With
 `view.style = "bar"` a bar `▎` runs along each message instead
 (|eunoe-config-view|). What the headings show is a template
 (|eunoe-config-heading|).
 
-The box is drawn on top of the text (its left side in 'statuscolumn'),
-and needs no extra lines: its top is the heading line, its bottom the
-blank line between messages. The buffer line is the heading's text, so
-search for `#6/` to find turn 6. Yanking copies the heading's text,
-icons included. The headings aren't Markdown `#` headings: Markdown
-renderers such as render-markdown.nvim would restyle those. The buffer
-is otherwise read-only Markdown: search it, yank from it, and use your
-Markdown plugins. Its name is `eunoe://<reader>/<session id>`.
+The box is drawn on top of the text (its left side in 'statuscolumn'), and
+needs no extra lines: its top is the heading line, its bottom the blank
+line between messages. The buffer line is the heading's text, so search
+for `#6\/` to find turn 6. The icon is drawn on top too, so searching
+skips it and yanking doesn't copy it. The headings aren't Markdown `#`
+headings: Markdown renderers such as render-markdown.nvim would restyle
+those. The buffer is otherwise read-only Markdown: search it, yank from
+it, and use your Markdown plugins. Its name is `eunoe://<reader>/<session
+id>`.
 
 Before the first prompt of a session there is no transcript yet, and the
 split says "No conversation yet".
@@ -215,8 +217,9 @@ that, the mode is kept when you press `R` or open the split again.
 
 In one-line mode each message shows its heading and the start of its
 text, up to |eunoe-config-wrap| characters or the window width: >
-  6 · You     Can you make the parser skip system reminders?
-  6 · Claude  Yes. Three changes: skip the tags, keep the order, and…
+  #6/12 · You · 09:30                        Can you skip system reminders?
+  #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
+  #7/12 · You · 09:41                        Why drop empty turns?
 <
 Use it to skim a long session or find a message, then press `o` or |za|
 on it. Searching with |/| opens the messages that match ('foldopen').
@@ -459,11 +462,12 @@ heading ~
                   {total}      The turns in the session.
                   {icon}       The speaker's icon, see |eunoe-config-icons|.
                   {name}       "You", or the agent's name.
-                  {time}       The prompt's time, local: `09:30` today,
-                               `Nov 10 09:30` before. A reply shows it
-                               only when its turn has no prompt.
+                  {time}       When the prompt was sent, or the reply
+                               finished, in local time: `09:30` today,
+                               `Nov 10 09:30` before.
                   {duration}   Replies: how long the reply took, `3m 12s`.
-                  {model}      Replies: the model.
+                  {model}      Replies: the model, without the agent's name
+                               in front: `opus-5-5`.
                   {input}      Replies: input tokens of its requests, cache
                                included: `21.2k`.
                   {output}     Replies: output tokens: `240`.
@@ -479,7 +483,7 @@ heading ~
                     format = "**#{n}** {name} [{model}] · {output} out"
 <
     `pad`         In one-line mode (|eunoe-modes|), line the numbers and
-                  the messages up: >
+                  the messages up, here with "#{n}/{total} · {name}": >
                      #9/10 · You     commit and push
                      #9/10 · Claude  I committed and pushed both repos.
                     #10/10 · You     tag v0.1.0
@@ -555,6 +559,8 @@ eunoe.turns({opts}, {cb})
     keeps only the last n turns. Each turn: >lua
       { n = 6, prompt = "…", reply = "…", time = "2026-11-11T09:30:00Z" }
 <
+    and, when known, `reply_time` (when the reply finished), `duration_ms`,
+    `model`, `input_tokens` (cache included) and `output_tokens`.
     `session` has `id`, `pid`, `reader`, `transcript` and `via`
     (`"parent"` or `"cwd"`, see |eunoe-session|). If no session is found,
     eunoe reports it and {cb} isn't called.
@@ -592,7 +598,8 @@ detect({ctx}) ~
 
 read({transcript}, {cb}) ~
     Parse what `detect` put in `transcript` (usually a path) into turns
-    (`n`, `prompt`, `reply`, optional `time`), oldest first, then call
+    (`n`, `prompt`, `reply`, and optionally the other fields of
+    |eunoe.turns()|, which the headings show), oldest first, then call
     {cb}(`turns`), or {cb}(`nil`, `err`). For a transcript that doesn't
     exist yet, `err` starts with "ENOENT".
 
@@ -656,6 +663,10 @@ EunoeAgent{Name}        One group per agent, named after its reader:
                         `EunoeAgentClaude` for Claude Code (default: its
                         terracotta orange `#D97757`, adjusted). Without a
                         reader `color`, it links to |EunoeAgent|.
+
+                                                                *EunoeHeading*
+EunoeHeading            The plain text of the headings. Default: the color of
+                        |hl-Normal|, without the Markdown highlights below.
 
                                                                 *EunoeOneline*
 EunoeOneline            The start of a message in one-line mode
