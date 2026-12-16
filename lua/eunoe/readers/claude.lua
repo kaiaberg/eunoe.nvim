@@ -26,6 +26,7 @@ M.color = "#D97757"
 ---@field time string? ISO timestamp of the prompt (or of the reply, without a prompt).
 ---@field command boolean? The prompt is a slash command, rendered as `/name args`.
 ---@field interrupted boolean? The user interrupted the reply.
+---@field reply_time string? ISO timestamp of the reply's last record: when it finished, or how far it got.
 ---@field duration_ms integer? How long the turn took (Claude Code's `turn_duration`).
 ---@field model string? The model that answered last.
 ---@field input_tokens integer? Input tokens of the turn's requests, cache included.
@@ -167,10 +168,10 @@ end
 --- boundary, `logicalParentUuid`. Rewound branches are left out.
 ---@return table[] chain Records from the oldest to the newest.
 ---@return eunoe.ParseStats
----@return table<string, integer> durations Turn durations (ms) by the uuid of the record that ends the turn.
+---@return table<string, integer> durations Turn durations (ms) by the uuid of the turn's last user or assistant record.
 local function active_chain(lines)
   local stats = { records = 0, invalid = 0, unknown = {} }
-  local by_uuid, leaf, durations = {}, nil, {}
+  local by_uuid, leaf, timed = {}, nil, {}
   for _, line in ipairs(lines) do
     if line:find("%S") then
       local ok, rec = pcall(vim.json.decode, line, DECODE_OPTS)
@@ -186,8 +187,8 @@ local function active_chain(lines)
             leaf = rec
           end
         end
-        if t == "system" and rec.subtype == "turn_duration" and type(rec.parentUuid) == "string" then
-          durations[rec.parentUuid] = type(rec.durationMs) == "number" and rec.durationMs or nil
+        if t == "system" and rec.subtype == "turn_duration" and type(rec.durationMs) == "number" then
+          timed[#timed + 1] = rec
         end
       else
         stats.invalid = stats.invalid + 1
@@ -207,12 +208,27 @@ local function active_chain(lines)
   for i = 1, math.floor(#chain / 2) do
     chain[i], chain[#chain - i + 1] = chain[#chain - i + 1], chain[i]
   end
+
+  -- A duration comes after the turn, often behind other system records (a
+  -- `stop_hook_summary`). Those aren't on the chain for the newest turn,
+  -- so climb to the message the duration is about.
+  local durations = {}
+  for _, d in ipairs(timed) do
+    local at, climbed = d, {}
+    while at and at.type ~= "user" and at.type ~= "assistant" and not climbed[at] do
+      climbed[at] = true
+      at = type(at.parentUuid) == "string" and by_uuid[at.parentUuid] or nil
+    end
+    if at and at.uuid then
+      durations[at.uuid] = d.durationMs
+    end
+  end
   return chain, stats, durations
 end
 
 --- Record an assistant record's model and usage on its turn. Claude Code
---- writes one record per content block, all with the same message id; the
---- last one holds the final usage, so each id keeps its last record.
+--- writes one record per content block, all with the same message id and
+--- usage, so each id counts once.
 local function account(turn, rec)
   local msg = rec.message
   if type(msg) ~= "table" then
@@ -261,6 +277,7 @@ function M.parse(input)
       end
       if cur then
         account(cur, rec)
+        cur.reply_time = rec.timestamp or cur.reply_time
         if text then
           cur.parts[#cur.parts + 1] = text
         end
@@ -288,6 +305,7 @@ function M.parse(input)
         time = t.time,
         command = t.command,
         interrupted = t.interrupted,
+        reply_time = t.reply_time,
         duration_ms = t.duration_ms,
         model = t.model,
         input_tokens = next(t.usage) and input or nil,

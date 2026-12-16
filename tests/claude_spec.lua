@@ -115,6 +115,45 @@ return {
     h.eq(got.turns, nil)
     h.truthy(tostring(got.err):find("^ENOENT"), "expected ENOENT, got " .. tostring(got.err))
   end,
+  -- As Claude Code writes it: the duration hangs off the stop hook's record,
+  -- and for the newest turn no user or assistant record follows them.
+  ["turns: the newest turn's duration, behind a stop hook; when the reply finished"] = function()
+    local function reply(uuid, parent, time)
+      local content = { { type = "text", text = uuid } }
+      return vim.json.encode({
+        type = "assistant",
+        uuid = uuid,
+        parentUuid = parent,
+        timestamp = time,
+        message = { content = content },
+      })
+    end
+    local function system(uuid, parent, subtype, ms)
+      return vim.json.encode({ type = "system", subtype = subtype, uuid = uuid, parentUuid = parent, durationMs = ms })
+    end
+    local function prompt(uuid, parent, time)
+      return vim.json.encode({
+        type = "user",
+        uuid = uuid,
+        parentUuid = parent,
+        timestamp = time,
+        message = { content = uuid },
+      })
+    end
+    local turns = claude.parse({
+      prompt("u1", nil, "2026-11-11T10:00:00Z"),
+      reply("a1", "u1", "2026-11-11T10:00:05Z"),
+      system("h1", "a1", "stop_hook_summary"),
+      system("d1", "h1", "turn_duration", 5000),
+      prompt("u2", "d1", "2026-11-11T10:10:00Z"),
+      reply("a2", "u2", "2026-11-11T10:10:03Z"),
+      reply("a3", "a2", "2026-11-11T10:10:07Z"),
+      system("h2", "a3", "stop_hook_summary"),
+      system("d2", "h2", "turn_duration", 7000),
+    })
+    h.eq({ turns[1].duration_ms, turns[2].duration_ms }, { 5000, 7000 })
+    h.eq({ turns[1].reply_time, turns[2].reply_time }, { "2026-11-11T10:00:05Z", "2026-11-11T10:10:07Z" })
+  end,
   ["turns: duration, model and tokens of a turn, one count per message id"] = function()
     local function line(t)
       return vim.json.encode(t)
