@@ -20,8 +20,6 @@ M.USER_COLOR = "#8A93A6"
 M.links = {
   --- The agent's headings, unless its reader has a color.
   EunoeAgent = "Title",
-  --- The time on the heading lines.
-  EunoeTime = "Comment",
   --- The start of a message in one-line mode.
   EunoeOneline = "Normal",
   --- Closed folds in the eunoe window (it maps `Folded` to this group):

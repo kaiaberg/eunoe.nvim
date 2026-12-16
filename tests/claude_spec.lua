@@ -115,4 +115,77 @@ return {
     h.eq(got.turns, nil)
     h.truthy(tostring(got.err):find("^ENOENT"), "expected ENOENT, got " .. tostring(got.err))
   end,
+  ["turns: duration, model and tokens of a turn, one count per message id"] = function()
+    local function line(t)
+      return vim.json.encode(t)
+    end
+    local turns = claude.parse({
+      line({
+        type = "user",
+        uuid = "u1",
+        message = { role = "user", content = "Hi" },
+        timestamp = "2026-11-11T10:00:00Z",
+      }),
+      line({
+        type = "assistant",
+        uuid = "a1",
+        parentUuid = "u1",
+        message = {
+          id = "m1",
+          model = "claude-opus-5-5",
+          usage = {
+            input_tokens = 2,
+            cache_read_input_tokens = 100,
+            cache_creation_input_tokens = 10,
+            output_tokens = 5,
+          },
+          content = { { type = "text", text = "Hello" } },
+        },
+      }),
+      -- The same message again, one record per content block: its last record
+      -- holds the final usage, and it's counted once.
+      line({
+        type = "assistant",
+        uuid = "a2",
+        parentUuid = "a1",
+        message = {
+          id = "m1",
+          model = "claude-opus-5-5",
+          usage = {
+            input_tokens = 2,
+            cache_read_input_tokens = 100,
+            cache_creation_input_tokens = 10,
+            output_tokens = 9,
+          },
+          content = { { type = "text", text = "More" } },
+        },
+      }),
+      line({
+        type = "assistant",
+        uuid = "a3",
+        parentUuid = "a2",
+        message = {
+          id = "m2",
+          model = "<synthetic>",
+          usage = { input_tokens = 1, output_tokens = 1 },
+          content = { { type = "text", text = "Done" } },
+        },
+      }),
+      line({ type = "system", subtype = "turn_duration", uuid = "d1", parentUuid = "a3", durationMs = 3000 }),
+    })
+    h.eq(#turns, 1)
+    h.eq(turns[1].duration_ms, 3000)
+    h.eq(turns[1].model, "claude-opus-5-5", "synthetic messages don't set the model")
+    h.eq(turns[1].input_tokens, 112 + 1, "cache counts as input, once per message")
+    h.eq(turns[1].output_tokens, 9 + 1)
+  end,
+  ["turns: no turn_duration, no model, no usage: the fields are nil"] = function()
+    local turns = claude.parse({
+      vim.json.encode({ type = "user", uuid = "u1", message = { role = "user", content = "Hi" } }),
+    })
+    h.eq(
+      { turns[1].duration_ms, turns[1].model, turns[1].input_tokens, turns[1].output_tokens },
+      { nil, nil, nil, nil }
+    )
+  end,
 }

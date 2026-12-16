@@ -352,7 +352,7 @@ return {
       local text_rows = vim.api.nvim_win_text_height(win, { start_row = r.top - 1, end_row = r.last - 1 }).all
       local above = vim.api.nvim_win_text_height(win, { start_row = r.top - 2, end_row = r.top - 2 }).all
       h.truthy(text_rows + above > vim.fn.winheight(win), "the window is full")
-      h.eq(vim.api.nvim_get_current_line(), "15 · Agent", "the cursor is on the newest reply")
+      h.eq(vim.api.nvim_get_current_line(), "#15/15 · Agent", "the cursor is on the newest reply")
       view.close()
 
       many[15].reply = table.concat(vim.split(string.rep("line\n", 60), "\n"), "\n")

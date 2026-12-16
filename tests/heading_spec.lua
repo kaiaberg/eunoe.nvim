@@ -1,0 +1,90 @@
+local h = require("helpers")
+local tpl = require("eunoe.heading")
+
+--- The text of a rendered template.
+local function text(fmt, values, pad)
+  return (tpl.text((tpl.render(fmt, values, pad))))
+end
+
+local ALL = { n = "4", total = "10", name = "You", icon = "I", time = "09:30", duration = "3m 12s" }
+
+return {
+  ["heading: placeholders fill in, plain text stays as written"] = function()
+    h.eq(text("{n} of {total}", ALL), "4 of 10")
+    h.eq(text("#{n}/{total} · {name}", ALL), "#4/10 · You")
+    h.eq(text("{n}", ALL), "4")
+  end,
+  ["heading: a field whose placeholders are all empty is left out with its separator"] = function()
+    h.eq(text("#{n}/{total} · {icon} {name} · {time}", { n = "4", total = "10", name = "You" }), "#4/10 · You")
+    h.eq(
+      text("#{n}/{total} · {icon} {name} · {time}", { n = "4", total = "10", name = "You", time = "" }),
+      "#4/10 · You"
+    )
+    h.eq(text("{time} · {duration}", ALL), "09:30 · 3m 12s")
+    h.eq(text("{time} · {duration}", { duration = "3s" }), "3s")
+    h.eq(text("{time} · {duration}", {}), "", "nothing shown")
+  end,
+  ["heading: a literal field is always shown"] = function()
+    h.eq(text("hello · {time}", {}), "hello")
+    h.eq(text("{n} · {time} · end", { n = "1" }), "1 · end")
+  end,
+  ["heading: the separator is a field boundary, not a character inside a field"] = function()
+    h.eq(text("{n}·{name}", ALL), "4 · You", "spaces around the separator are added")
+  end,
+  ["heading: edge spaces of a field go, inner ones stay"] = function()
+    h.eq(text("  {icon}   {name}  ", { name = "You" }), "You")
+    h.eq(text("{name}  {duration}", { name = "You", duration = "3s" }), "You  3s")
+  end,
+  ["heading: **bold** and the icon and name are speaker-styled, the rest is plain"] = function()
+    local chunks = tpl.render("#{n} · {icon} {name} · **{time}**", ALL)
+    local spans = tpl.spans(chunks)
+    -- "#4 · I You · 09:30" (the · is two bytes): icon, name, time.
+    h.eq(tpl.text(chunks), "#4 · I You · 09:30")
+    h.eq(spans, { { 6, 7 }, { 8, 11 }, { 15, 20 } })
+    h.eq(tpl.spans(tpl.render("#{n}", ALL)), {}, "plain text has no span")
+  end,
+  ["heading: a bold span can wrap a placeholder with text around it"] = function()
+    local chunks = tpl.render("**#{n}** of {total}", ALL)
+    h.eq(tpl.text(chunks), "#4 of 10")
+    h.eq(tpl.spans(chunks), { { 0, 2 } })
+  end,
+  ["heading: numeric fields pad on the left, the others don't pad"] = function()
+    local pad = { fields = { [1] = 6, [2] = 8 } }
+    h.eq(text("#{n}/{total} · {name}", ALL, pad), " #4/10 · You")
+  end,
+  ["heading: padding leaves an empty field out"] = function()
+    local chunks, widths = tpl.render("#{n} · {time}", { n = "4" }, { fields = { 6, 5 } })
+    h.eq(tpl.text(chunks), string.rep(" ", 4) .. "#4")
+    h.eq(widths, { [1] = 2 }, "unpadded widths of the fields shown")
+  end,
+  ["heading: unknown placeholders are reported"] = function()
+    h.eq(tpl.unknown("{n} {nope} {time} {nope}"), { "nope" })
+    h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {model} {input} {output}"), {})
+  end,
+  ["heading: optional [groups] go when their placeholders are empty"] = function()
+    h.eq(text("{name} [{model}]", { name = "Claude", model = "opus" }), "Claude [opus]")
+    h.eq(text("{name} [{model}]", { name = "You" }), "You")
+    h.eq(text("{name} [{model}] · {time}", { name = "You", time = "09:30" }), "You · 09:30")
+    h.eq(text("[{n} of {total}]", { n = "1", total = "3" }), "[1 of 3]")
+    h.eq(text("[plain]", {}), "[plain]", "a group without placeholders is always shown")
+    h.eq(text("[{model}]", {}), "", "the field goes with its group")
+  end,
+  ["heading: an unmatched ] is text"] = function()
+    h.eq(text("{n}]", { n = "2" }), "2]")
+  end,
+  ["heading: role formats: a string is both, a table gives each role its own"] = function()
+    h.eq(tpl.for_role("{n}", "user"), "{n}")
+    h.eq(tpl.for_role("{n}", "agent"), "{n}")
+    h.eq(tpl.for_role({ agent = "A{n}" }, "agent"), "A{n}")
+    h.eq(tpl.for_role({ agent = "A{n}" }, "user"), tpl.DEFAULTS.user, "missing role: the default")
+    h.eq(tpl.for_role(nil, "agent"), tpl.DEFAULTS.agent)
+    h.truthy(tpl.valid({ user = "{n}" }))
+    h.truthy(not tpl.valid({ reply = "{n}" }))
+    h.truthy(not tpl.valid({ user = "{nope}" }))
+    h.truthy(not tpl.valid(3))
+  end,
+  ["heading: the default is the number, the icon and the name, then the time"] = function()
+    h.eq(tpl.DEFAULTS.user, "#{n}/{total} · {icon} {name} · {time}")
+    h.eq(tpl.DEFAULTS.agent, "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}")
+  end,
+}

@@ -1,5 +1,7 @@
 --- The conversation buffer: rendering turns into Markdown with truncation
 --- folds, and the split that shows it.
+local tpl = require("eunoe.heading")
+
 local M = {}
 
 ---@class eunoe.Fold
@@ -13,14 +15,16 @@ local M = {}
 ---@field line integer 1-based line of the heading.
 ---@field turn integer Turn number.
 ---@field role "prompt"|"reply"
----@field icon_col integer? 0-based byte column of the speaker's icon (virtual text).
----@field icon_text string? The icon's virtual text, with its space.
+---@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
+---@field values table<string, string?> The template's values for this heading.
 ---@field last integer Last line of the message fold (the blank line after the message included).
 ---@field section integer Index into `sections`.
----@field time string? ISO timestamp shown on the heading (the prompt's, or the reply's without a prompt).
 
 ---@class eunoe.Rendered
 ---@field lines string[]
+---@field formats table<string, string> The heading template of each role.
+---@field field_widths table<integer, integer> Widest shown field of the template, by its index (one-line padding).
+---@field heading_width integer Widest heading, in columns (one-line padding).
 ---@field folds eunoe.Fold[]
 ---@field headings eunoe.Heading[]
 ---@field sections { turn: integer, role: "prompt"|"reply", first: integer, last: integer, text: string, lines: string[] }[]
@@ -153,85 +157,62 @@ function M.wrap(lines, width)
 end
 
 ---@class eunoe.HeadingOpts
----@field number boolean|string? The turn number, or a format with `{n}` and `{total}` (default "#{n}/{total}").
----@field separator boolean? `·` after the number (default true).
----@field names boolean? The speaker's name (default true).
----@field time boolean? The time, right-aligned (default true).
----@field pad boolean? Pad numbers and names in one-line mode, so messages line up (default true).
+---@field format string|table? The heading template, or a `{ user, agent }` pair.
+---@field pad boolean? In one-line mode, line the messages up (default true).
 
---- The turn number as shown: `h.number` is a format string with `{n}`
---- and `{total}`; true or nothing is "{n}".
----@param n integer
----@param total integer
----@param fmt boolean|string?
----@return string
-function M.number_text(n, total, fmt)
-  if type(fmt) ~= "string" then
-    fmt = "{n}"
+--- A duration as `45s`, `3m 12s` or `1h 05m`, or nil.
+---@param ms integer?
+---@return string?
+function M.duration(ms)
+  if type(ms) ~= "number" then
+    return nil
   end
-  local text = fmt:gsub("{n}", function()
+  local s = math.floor(ms / 1000 + 0.5)
+  if s < 60 then
+    return s .. "s"
+  elseif s < 3600 then
+    return ("%dm %02ds"):format(math.floor(s / 60), s % 60)
+  end
+  return ("%dh %02dm"):format(math.floor(s / 3600), math.floor(s % 3600 / 60))
+end
+
+--- A token count as `240`, `21.2k` or `1.3M`, or nil.
+---@param n integer?
+---@return string?
+function M.tokens(n)
+  if type(n) ~= "number" then
+    return nil
+  elseif n < 1000 then
     return tostring(n)
-  end)
-  return (text:gsub("{total}", function()
-    return tostring(total)
-  end))
+  elseif n < 100000 then
+    return ("%.1fk"):format(n / 1000)
+  elseif n < 1000000 then
+    return ("%.0fk"):format(n / 1000)
+  end
+  return ("%.1fM"):format(n / 1000000)
 end
 
---- The pieces of a heading, in order: number, separator, icon, name.
---- Missing ones are left out; the separator only stands between the
---- number and something after it.
----@param n integer
----@param name string?
----@param icon string|false?
----@param h eunoe.HeadingOpts
----@param pad { number: integer?, name: integer? }? Widths to pad to.
----@param total integer? Turns in the session (default: `n`).
----@return { text: string, icon: boolean? }[]
-function M.heading_pieces(n, name, icon, h, pad, total)
-  pad = pad or {}
-  local pieces = {}
-  if h.number ~= false then
-    local num = M.number_text(n, total or n, h.number)
-    pieces[1] = { text = string.rep(" ", (pad.number or 0) - width_of(num)) .. num }
+--- The values of a heading's template for one message of a turn. The
+--- time is the prompt's, or the reply's when the turn has no prompt; the
+--- rest (duration, model, tokens) is the reply's.
+---@param turn eunoe.Turn
+---@param role "prompt"|"reply"
+---@param name string
+---@param icon string|false|nil
+---@param total integer
+---@return table<string, string?>
+function M.heading_values(turn, role, name, icon, total)
+  local v = { n = tostring(turn.n), total = tostring(total), name = name, icon = icon or nil }
+  if role == "prompt" or not turn.prompt then
+    v.time = M.clock(turn.time)
   end
-  local has_icon = type(icon) == "string" and icon ~= ""
-  local has_name = h.names ~= false and type(name) == "string" and name ~= ""
-  if h.separator ~= false and #pieces > 0 and (has_icon or has_name) then
-    pieces[#pieces + 1] = { text = "·" }
+  if role == "reply" then
+    v.duration = M.duration(turn.duration_ms)
+    v.model = turn.model
+    v.input = M.tokens(turn.input_tokens)
+    v.output = M.tokens(turn.output_tokens)
   end
-  if has_icon then
-    pieces[#pieces + 1] = { text = icon, icon = true }
-  end
-  if has_name then
-    pieces[#pieces + 1] = { text = name .. string.rep(" ", (pad.name or 0) - width_of(name)) }
-  end
-  return pieces
-end
-
---- A heading's buffer line, without the icon, which is drawn as virtual
---- text: where it goes and its text (with the space that separates it).
----@param total integer? Turns in the session (default: `n`).
----@return string line, integer? icon_col, string? icon_text
-function M.heading_line(n, name, icon, h, total)
-  local before, after, icon_piece = {}, {}, nil
-  for _, p in ipairs(M.heading_pieces(n, name, icon, h, nil, total)) do
-    if p.icon then
-      icon_piece = p.text
-    elseif icon_piece then
-      after[#after + 1] = p.text
-    else
-      before[#before + 1] = p.text
-    end
-  end
-  local head, tail = table.concat(before, " "), table.concat(after, " ")
-  local line = head .. ((head ~= "" and tail ~= "") and " " or "") .. tail
-  if not icon_piece then
-    return line
-  end
-  if tail ~= "" then
-    return line, #line - #tail, icon_piece .. " "
-  end
-  return line, #line, (line ~= "" and " " or "") .. icon_piece
+  return v
 end
 
 --- Whether a message's first line would merge with the heading line
@@ -264,17 +245,37 @@ function M.render(turns, opts)
   for _, turn in ipairs(turns) do
     total = math.max(total, turn.n)
   end
-  local out = { lines = {}, folds = {}, headings = {}, sections = {}, line_info = {}, names = names, total = total }
+  local formats = {
+    prompt = tpl.for_role(hopts.format, "user"),
+    reply = tpl.for_role(hopts.format, "agent"),
+  }
+  local out = {
+    lines = {},
+    folds = {},
+    headings = {},
+    sections = {},
+    line_info = {},
+    names = names,
+    total = total,
+    formats = formats,
+    field_widths = {},
+    heading_width = 0,
+  }
   local lines = out.lines
   local trunc = opts.truncate
   local function add(l)
     lines[#lines + 1] = l
   end
-  local function section(turn, role, text, latest, time)
-    local line, icon_col, icon_text = M.heading_line(turn.n, names[role], icons[role], hopts, total)
+  local function section(turn, role, text, latest)
+    local values = M.heading_values(turn, role, names[role], icons[role], total)
+    local chunks, widths = tpl.render(formats[role], values)
+    local line = tpl.text(chunks)
     add(line)
-    local heading =
-      { line = #lines, turn = turn.n, role = role, icon_col = icon_col, icon_text = icon_text, time = time }
+    for i, w in pairs(widths) do
+      out.field_widths[i] = math.max(out.field_widths[i] or 0, w)
+    end
+    out.heading_width = math.max(out.heading_width, width_of(line))
+    local heading = { line = #lines, turn = turn.n, role = role, spans = tpl.spans(chunks), values = values }
     out.headings[#out.headings + 1] = heading
     local source = vim.split(text, "\n", { plain = true })
     local body, info = M.wrap(source, opts.wrap)
@@ -316,13 +317,13 @@ function M.render(turns, opts)
   for i, turn in ipairs(turns) do
     local latest = i == #turns
     if turn.prompt then
-      section(turn, "prompt", turn.prompt, false, turn.time)
+      section(turn, "prompt", turn.prompt, false)
     end
     local reply = turn.reply or "_(no reply)_"
     if turn.interrupted then
       reply = reply .. "\n\n_(interrupted)_"
     end
-    section(turn, "reply", reply, latest, not turn.prompt and turn.time or nil)
+    section(turn, "reply", reply, latest)
   end
   return out
 end
@@ -369,8 +370,8 @@ local function clip(text, width)
   return vim.trim(vim.fn.strcharpart(text, 0, keep)) .. "…"
 end
 
---- The closed message fold, in one-line mode: the heading with its icon
---- and color, then the start of the message.
+--- The closed message fold, in one-line mode: the heading with its colors,
+--- then the start of the message.
 ---@param st table
 ---@param hd eunoe.Heading
 ---@param width integer Columns for the whole line.
@@ -379,38 +380,25 @@ function M.message_line(st, hd, width)
   local sp = st.speakers[hd.role]
   local h = st.heading or {}
   local r = st.rendered
-  local pad
-  if h.pad ~= false then
-    pad = {
-      number = width_of(M.number_text(r.total, r.total, h.number)),
-      name = math.max(width_of(r.names.prompt), width_of(r.names.reply)),
-    }
+  local pad = h.pad ~= false and { fields = r.field_widths } or nil
+  local chunks = tpl.render(r.formats[hd.role], hd.values, pad)
+  local shown = width_of(tpl.text(chunks))
+  if pad and shown < r.heading_width then
+    chunks[#chunks + 1] = { text = string.rep(" ", r.heading_width - shown) }
   end
-  local pieces = vim.tbl_map(function(p)
-    return p.text
-  end, M.heading_pieces(hd.turn, r.names[hd.role], sp.icon, h, pad, r.total))
-  local chunks, used = {}, 0
+  local out, used = {}, 0
   local function push(text, hl)
-    chunks[#chunks + 1] = { text, hl }
+    out[#out + 1] = { text, hl }
     used = used + width_of(text)
   end
-  push(table.concat(pieces, " "), sp.hl)
-  -- Leave room for the time, drawn right-aligned over the row.
-  local clock = h.time ~= false and M.clock(hd.time)
-  if clock then
-    width = width - width_of(clock) - 1
+  for _, c in ipairs(chunks) do
+    push(c.text, c.speaker and sp.hl or "EunoeOneline")
   end
-  local text = M.flatten(st.rendered.sections[hd.section].lines)
+  local text = M.flatten(r.sections[hd.section].lines)
   if text ~= "" and width - used > 4 then
     push("  " .. clip(text, width - used - 2), "EunoeOneline")
   end
-  -- Bar style draws the time right-aligned over the row; box style puts
-  -- it on the border, which a closed fold hides, so it goes here.
-  if clock and st.style ~= "bar" then
-    push(string.rep(" ", math.max(1, width + 1 - used)), "EunoeOneline")
-    push(clock, "EunoeTime")
-  end
-  return chunks
+  return out
 end
 
 --- Fold text: a message in one-line mode, or how many lines a truncation
@@ -816,7 +804,6 @@ end
 
 ---@class eunoe.Decorations
 ---@field style "box"|"bar"? A box around each message (default) or a bar next to it.
----@field time boolean? The time on the heading lines.
 ---@field width integer? Columns of the box, from the left column's end.
 
 --- Whether line `lnum` is the blank line that separates a message from the
@@ -826,11 +813,10 @@ local function is_separator(rendered, hd, lnum)
   return lnum == hd.last and section and lnum > section.last and rendered.lines[lnum] == ""
 end
 
---- Color the headings and put the speakers' icons before their names and
---- the time at the end of the heading line. In box style, also the top
---- border's fill after the heading and the bottom border over the blank
---- line after each message; the left side is in 'statuscolumn'
---- (|M.statuscolumn()|).
+--- Color the headings' speaker parts (`{icon}`, `{name}` and `**bold**`
+--- spans, see |eunoe.heading|). In box style, also the top border's fill
+--- after the heading and the bottom border over the blank line after each
+--- message; the left side is in 'statuscolumn' (|M.statuscolumn()|).
 ---@param buf integer
 ---@param rendered eunoe.Rendered
 ---@param speakers { prompt: eunoe.Speaker, reply: eunoe.Speaker }
@@ -841,27 +827,23 @@ function M.decorate(buf, rendered, speakers, deco)
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local box = deco.style ~= "bar"
   local width = deco.width or 60
-  for i, h in ipairs(rendered.headings) do
+  for _, h in ipairs(rendered.headings) do
     local sp = speakers[h.role]
     local row = h.line - 1
-    local line = rendered.lines[h.line]
-    local clock = deco.time ~= false and M.clock(h.time)
     if box then
-      -- ╭─ <icon> 38 · You ───────── 14:04   (╭─ is in the statuscolumn)
+      -- ╭─ 38 · You ──────── (╭─ is in the statuscolumn)
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
         virt_text = { { " ", sp.hl } },
         virt_text_pos = "inline",
         priority = 199,
       })
-      local used = 1 + width_of(line) + (h.icon_col and width_of(h.icon_text) or 0)
-      local tail = clock and (width_of(clock) + 1) or 0
-      local fill = math.max(1, width - used - tail - 1)
       -- `eol` text starts one column after the line: that's the space.
-      local chunks = { { string.rep("─", fill), sp.hl } }
-      if clock then
-        chunks[#chunks + 1] = { " " .. clock, "EunoeTime" }
-      end
-      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = chunks, virt_text_pos = "eol", priority = 200 })
+      local fill = math.max(1, width - (1 + width_of(rendered.lines[h.line])) - 1)
+      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
+        virt_text = { { string.rep("─", fill), sp.hl } },
+        virt_text_pos = "eol",
+        priority = 200,
+      })
       -- ╰──────  over the blank line after the message, or below the last one.
       local bottom = string.rep("─", width)
       -- The blank line after each message, the last one included, so the
@@ -873,24 +855,10 @@ function M.decorate(buf, rendered, speakers, deco)
           priority = 200,
         })
       end
-    elseif clock then
-      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
-        virt_text = { { clock, "EunoeTime" } },
-        virt_text_pos = "right_align",
-        priority = 200,
-      })
     end
     -- Above Treesitter's colors (priority 100).
-    local len = #rendered.lines[h.line]
-    if len > 0 then
-      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { end_col = len, hl_group = sp.hl, priority = 200 })
-    end
-    if h.icon_col then
-      vim.api.nvim_buf_set_extmark(buf, ns, row, h.icon_col, {
-        virt_text = { { h.icon_text, sp.hl } },
-        virt_text_pos = "inline",
-        priority = 200,
-      })
+    for _, s in ipairs(h.spans) do
+      vim.api.nvim_buf_set_extmark(buf, ns, row, s[1], { end_col = s[2], hl_group = sp.hl, priority = 200 })
     end
   end
 end
@@ -1723,7 +1691,6 @@ function M.show(turns, opts)
   M.layout = layout
   M.decorate(buf, rendered, speakers, {
     style = style,
-    time = (opts.heading or {}).time,
     width = box_width,
   })
   set_keymaps(buf, opts.handlers, st.keys)

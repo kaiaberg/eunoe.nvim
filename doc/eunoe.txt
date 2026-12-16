@@ -71,27 +71,28 @@ scrolled to the latest reply. Your cursor stays where it was, e.g. in the
 prompt; go to the split with |CTRL-W_l| to use its keys or quote from it
 (or set |eunoe-config-view| `focus`). Each message sits in a box with a
 heading: >
-  ╭─ 6 · You ─────────────────────────────────────────── 09:30
+  ╭─ #6/12 · You · 09:30 ─────────────────────────────────────
   │ Can you make the parser skip system reminders?
   ╰────────────────────────────────────────────────────────────
-  ╭─ 6 · Claude ────────────────────────────────────────────────
+  ╭─ #6/12 · Claude ──────────────────────────────────────────
   │ Yes. Three changes: …
   ╰────────────────────────────────────────────────────────────
 <
 The numbers let you and the agent mean the same turn ("turn 6, point 2").
 The reply heading names the agent ("Agent" if its reader gives no name).
-Each heading has an icon before the name (left out in these examples),
-the box and heading have the speaker's color (|eunoe-highlights|), and the
-prompt's heading shows the time on the right. The box is open on the
-right, so long code lines don't break it. With `view.style = "bar"` a bar
-`▎` runs along each message instead (|eunoe-config-view|). What the
-headings show is configurable (|eunoe-config-heading|).
+Each heading has an icon before the name (left out in these examples).
+Icons and names are in the speaker's color (|eunoe-highlights|); the rest
+of the heading is plain, and the prompt's heading shows its time. The box
+is open on the right, so long code lines don't break it. With
+`view.style = "bar"` a bar `▎` runs along each message instead
+(|eunoe-config-view|). What the headings show is a template
+(|eunoe-config-heading|).
 
-The box, the icons and the time are drawn on top of the text (the box's
-left side in 'statuscolumn'), and the box needs no extra lines: its top
-is the heading line, its bottom the blank line between messages. The buffer
-line is just `6 · You`, so search for `6 ·` to find turn 6, and yanking
-copies no icons. The headings aren't Markdown `#` headings: Markdown
+The box is drawn on top of the text (its left side in 'statuscolumn'),
+and needs no extra lines: its top is the heading line, its bottom the
+blank line between messages. The buffer line is the heading's text, so
+search for `#6/` to find turn 6. Yanking copies the heading's text,
+icons included. The headings aren't Markdown `#` headings: Markdown
 renderers such as render-markdown.nvim would restyle those. The buffer
 is otherwise read-only Markdown: search it, yank from it, and use your
 Markdown plugins. Its name is `eunoe://<reader>/<session id>`.
@@ -335,14 +336,11 @@ The defaults: >lua
       open_latest = true,
     },
     heading = {
-      number = "#{n}/{total}",
-      separator = true,
+      format = "#{n}/{total} · {icon} {name} · {time}",
       icons = {
         user = "\u{f007}", -- nf-fa-user
         agent = nil,
       },
-      names = true,
-      time = true,
       pad = true,
     },
   })
@@ -449,26 +447,45 @@ truncate ~
 
                                                         *eunoe-config-heading*
 heading ~
-    What the message headings show, all on by default: >
-      #6/12 · You                                                09:30
+    What the message headings show, as a template: one for your prompts
+    (`user`) and one for the agent's replies (`agent`); a string sets
+    both. The defaults: >
+      user  = "#{n}/{total} · {icon} {name} · {time}"
+      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}"
 <
-    `number`      The turn number, as a format string: `{n}` is this
-                  turn's number, `{total}` the turns in the session. For
-                  example `"{n} out of {total}"`. `true` is `"{n}"`,
-                  `false` hides it.
-    `separator`   The `·` after the number. Left out when nothing
-                  follows the number.
-    `icons`       Icons before the names, see below. `false` for none.
-    `names`       The speaker's name: "You", "Claude".
-    `time`        The time of each prompt, at the right end of its
-                  heading: `09:30` today, `Nov 10 09:30` before. Local
-                  time.
-    `pad`         In one-line mode (|eunoe-modes|), pad the numbers and
-                  names to the same width, so the messages line up: >
-                     9 · You     commit and push
-                     9 · Claude  I committed and pushed both repos…
-                    10 · You     tag v0.1.0
+    `format`      Placeholders in braces:
+
+                  {n}          The turn number.
+                  {total}      The turns in the session.
+                  {icon}       The speaker's icon, see |eunoe-config-icons|.
+                  {name}       "You", or the agent's name.
+                  {time}       The prompt's time, local: `09:30` today,
+                               `Nov 10 09:30` before. A reply shows it
+                               only when its turn has no prompt.
+                  {duration}   Replies: how long the reply took, `3m 12s`.
+                  {model}      Replies: the model.
+                  {input}      Replies: input tokens of its requests, cache
+                               included: `21.2k`.
+                  {output}     Replies: output tokens: `240`.
+
+                  Your prompts only have {n}, {total}, {icon}, {name} and
+                  {time}. Fields are separated by `·`; a field whose
+                  placeholders are all empty is left out, with its `·`.
+                  `[…]` is shown, brackets included, only when a
+                  placeholder inside has a value. `**text**` is bold in
+                  the speaker's color, as are {icon} and {name}; the rest
+                  is plain. For example: >
+                    format = { agent = "{n} out of {total} · {name}" }
+                    format = "**#{n}** {name} [{model}] · {output} out"
 <
+    `pad`         In one-line mode (|eunoe-modes|), line the numbers and
+                  the messages up: >
+                     #9/10 · You     commit and push
+                     #9/10 · Claude  I committed and pushed both repos.
+                    #10/10 · You     tag v0.1.0
+                    #10/10 · Claude  Tagged.
+<
+
                                                           *eunoe-config-icons*
 heading.icons ~
     Icons before the names. They are Nerd Font glyphs
@@ -639,10 +656,6 @@ EunoeAgent{Name}        One group per agent, named after its reader:
                         `EunoeAgentClaude` for Claude Code (default: its
                         terracotta orange `#D97757`, adjusted). Without a
                         reader `color`, it links to |EunoeAgent|.
-
-                                                                   *EunoeTime*
-EunoeTime               The time on the prompt headings. Default: linked
-                        to `Comment`.
 
                                                                 *EunoeOneline*
 EunoeOneline            The start of a message in one-line mode

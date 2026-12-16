@@ -1,4 +1,6 @@
 --- Configuration. eunoe works without `setup()`; these are the defaults.
+local heading = require("eunoe.heading")
+
 local M = {}
 
 ---@class eunoe.Config
@@ -66,15 +68,21 @@ M.defaults = {
     --- to. Its key in the hint line is underlined.
     mode = "compact",
   },
-  --- What the message headings show: `38 · <icon> Claude`, with the
-  --- time on the right.
+  --- What the message headings show, as a template (see
+  --- `heading.format` in the README): `#{n}/{total} · {icon} {name} · {time}`.
   heading = {
-    --- The turn number, as a format string: `{n}` is this turn's number,
-    --- `{total}` the turns in the session, e.g. "{n} out of {total}".
-    --- `true` is "{n}", `false` hides the number.
-    number = "#{n}/{total}",
-    --- The `·` after the number.
-    separator = true,
+    --- The heading line. Placeholders: {n} the turn number, {total} the
+    --- turns in the session, {icon} the speaker's icon, {name} "You" or
+    --- "Claude", {time} the prompt's time (the reply's, when there's no
+    --- prompt), {duration} how long the reply took ("1m 12s"), {model}
+    --- the reply's model, {input} and {output} its tokens ("21.2k").
+    --- Fields are separated by "·"; a field whose placeholders are all
+    --- empty is left out. **text** is bold in the speaker's color, as are
+    --- {icon} and {name}; the rest is plain.
+    format = {
+      user = "#{n}/{total} · {icon} {name} · {time}",
+      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+    },
     --- Icons before the names (Nerd Font glyphs). `false` turns them off,
     --- e.g. without a Nerd Font.
     icons = {
@@ -84,12 +92,7 @@ M.defaults = {
       --- nf-cod-claude), or nf-md-robot for agents without one.
       agent = nil,
     },
-    --- The speaker's name: "You", "Claude".
-    names = true,
-    --- The time of each prompt, at the right end of its heading.
-    time = true,
-    --- In one-line mode, pad numbers and names to the same width, so the
-    --- messages line up.
+    --- In one-line mode, line the numbers and the messages up.
     pad = true,
   },
   --- Keys in the eunoe split (buffer-local). `false` leaves a key unmapped.
@@ -145,9 +148,12 @@ end, "true or false")
 local LIMIT = opt(function(v)
   return v == nil or whole(v)
 end, "a positive whole number")
-local NUMBER = opt(function(v)
-  return type(v) == "boolean" or type(v) == "string"
-end, "true, false or a format string")
+local FORMAT = opt(
+  function(v)
+    return heading.valid(v)
+  end,
+  "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output)"
+)
 local ICON = opt(function(v)
   return v == nil or type(v) == "string"
 end, "a string")
@@ -229,11 +235,8 @@ local SCHEMA = {
   },
   heading = {
     fields = {
-      number = NUMBER,
-      separator = BOOL,
+      format = FORMAT,
       icons = { or_false = true, fields = { user = ICON, agent = ICON } },
-      names = BOOL,
-      time = BOOL,
       pad = BOOL,
     },
   },

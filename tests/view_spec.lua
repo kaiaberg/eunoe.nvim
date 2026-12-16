@@ -107,8 +107,11 @@ return {
   end,
   ["render: headings, blank lines, no fold without truncation"] = function()
     local r = view.render({ { n = 1, prompt = "Hi", reply = "Hello\nthere" } }, { truncate = false })
-    h.eq(r.lines, { "1 · You", "Hi", "", "1 · Agent", "Hello", "there", "" })
-    h.eq(r.headings, {
+    h.eq(r.lines, { "#1/1 · You", "Hi", "", "#1/1 · Agent", "Hello", "there", "" })
+    local got = vim.tbl_map(function(x)
+      return { line = x.line, turn = x.turn, role = x.role, last = x.last, section = x.section }
+    end, r.headings)
+    h.eq(got, {
       { line = 1, turn = 1, role = "prompt", last = 3, section = 1 },
       { line = 4, turn = 1, role = "reply", last = 7, section = 2 },
     })
@@ -129,13 +132,13 @@ return {
       { truncate = false }
     )
     h.eq(r.lines, {
-      "1 · Agent",
+      "#1/2 · Agent",
       "Orphan",
       "",
-      "2 · You",
+      "#2/2 · You",
       "Go",
       "",
-      "2 · Agent",
+      "#2/2 · Agent",
       "_(no reply)_",
       "",
       "_(interrupted)_",
@@ -202,75 +205,79 @@ return {
     local win2, buf2 = show({ { n = 1, prompt = "New", reply = "Text" } })
     h.eq(win2, win1)
     h.eq(buf2, buf1)
-    h.eq(vim.api.nvim_buf_get_lines(buf2, 0, 1, false)[1], "1 · You")
+    h.eq(vim.api.nvim_buf_get_lines(buf2, 0, 1, false)[1], "#1/1 · You")
     reset()
   end,
   ["render: the agent's heading name, Agent by default"] = function()
     local r = view.render({ { n = 3, prompt = "Hi", reply = "Hello" } }, { truncate = false, agent = "Claude" })
-    h.eq(r.lines[1], "3 · You")
-    h.eq(r.lines[4], "3 · Claude")
+    h.eq(r.lines[1], "#3/3 · You")
+    h.eq(r.lines[4], "#3/3 · Claude")
   end,
-  ["show: headings get colors and icons as extmarks, the text stays plain"] = function()
+  ["show: the speakers' parts of a heading are colored, the rest is plain"] = function()
     reset()
     local _, buf = show({ { n = 1, prompt = "Hi", reply = "Hello" } }, {
       style = "bar",
       agent = "Bot",
       speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent", icon = false } },
     })
-    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "1 · You", "Hi", "", "1 · Bot", "Hello", "" })
-    local marks = vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })
-    local got = vim.tbl_map(function(m)
-      local d = m[4]
-      return { m[2], m[3], d.hl_group or false, d.virt_text and d.virt_text[1][1] or false, d.end_col or false }
-    end, marks)
-    table.sort(got, function(a, b)
-      return a[1] * 100 + a[2] < b[1] * 100 + b[2] or (a[1] == b[1] and a[2] == b[2] and a[3] ~= false)
-    end)
+    h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "#1/1 · U You", "Hi", "", "#1/1 · Bot", "Hello", "" })
+    local got = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
+      if m[4].hl_group then
+        got[#got + 1] = { m[2], m[3], m[4].end_col, m[4].hl_group }
+      end
+    end
     h.eq(got, {
-      { 0, 0, "EunoeUser", false, 8 },
-      { 0, 5, false, "U ", false },
-      { 3, 0, "EunoeAgent", false, 8 },
+      { 0, 8, 9, "EunoeUser" },
+      { 0, 10, 13, "EunoeUser" },
+      { 3, 8, 11, "EunoeAgent" },
     })
     reset()
   end,
-  ["heading_line: every combination of number, separator, icon and name"] = function()
-    local function line(icon, h)
-      return { view.heading_line(7, "You", icon, h) }
-    end
-    h.eq(line("I", {}), { "7 · You", 5, "I " })
-    h.eq(line(nil, {}), { "7 · You" })
-    h.eq(line("I", { separator = false }), { "7 You", 2, "I " })
-    h.eq(line("I", { number = false }), { "You", 0, "I " })
-    h.eq(line("I", { names = false }), { "7 ·", 4, " I" })
-    h.eq(line(nil, { names = false }), { "7" }, "no separator without anything after it")
-    h.eq(line("I", { number = false, names = false }), { "", 0, "I" })
-    h.eq(line(false, { number = false, names = false }), { "" })
-  end,
-  ["heading_line: the number is a format with {n} and {total}"] = function()
-    local function line(h, total)
-      return (view.heading_line(4, "You", nil, h, total))
-    end
-    h.eq(line({ number = "{n} / {total}" }, 10), "4 / 10 · You")
-    h.eq(line({ number = "{n} out of {total}" }, 10), "4 out of 10 · You")
-    h.eq(line({ number = "{n}" }, 10), "4 · You")
-    h.eq(line({ number = true }, 10), "4 · You")
-    h.eq(line({ number = "#{total}:{n}" }, 10), "#10:4 · You")
-    h.eq(line({ number = "{n} / {total}" }), "4 / 4 · You", "total defaults to n")
-    h.eq(line({}, 10), "4 · You", "no format is the number alone")
-    h.eq(line({ number = false }, 10), "You")
-  end,
-  ["render: the total counts every turn, also when only the last ones are shown"] = function()
+  ["render: the heading format comes from the options"] = function()
     local turns = {}
     for n = 1, 3 do
       turns[#turns + 1] = { n = n, prompt = "p" .. n, reply = "r" .. n }
     end
-    local heading = { number = "{n} / {total}" }
     local function first_heading(r)
       return r.lines[r.headings[1].line]
     end
-    h.eq(first_heading(view.render(turns, { truncate = false, heading = heading })), "1 / 3 · You")
-    local shown = view.render({ turns[3] }, { truncate = false, heading = heading, total = 3 })
-    h.eq(first_heading(shown), "3 / 3 · You")
+    local fmt = { format = "{n} / {total} · {name}" }
+    h.eq(first_heading(view.render(turns, { truncate = false, heading = fmt })), "1 / 3 · You")
+    local shown = view.render({ turns[3] }, { truncate = false, heading = fmt, total = 3 })
+    h.eq(first_heading(shown), "3 / 3 · You", "the total counts every turn, also when only the last are shown")
+  end,
+  ["render: the reply's duration, model and tokens, and the prompt's time"] = function()
+    local turn = {
+      n = 1,
+      prompt = "Hi",
+      reply = "Yo",
+      time = "2026-11-11T09:30:00Z",
+      duration_ms = 192000,
+      model = "claude-opus-5-5",
+      input_tokens = 21200,
+      output_tokens = 240,
+    }
+    local r = view.render({ turn }, {
+      truncate = false,
+      heading = { format = "{time} · {duration} · {model} · {input} in · {output} out" },
+    })
+    h.eq(r.lines[1], view.clock("2026-11-11T09:30:00Z"))
+    h.eq(r.lines[4], "3m 12s · claude-opus-5-5 · 21.2k in · 240 out")
+  end,
+  ["duration and tokens: how long, how many"] = function()
+    h.eq({ view.duration(45000), view.duration(192000), view.duration(3900000), view.duration(nil) }, {
+      "45s",
+      "3m 12s",
+      "1h 05m",
+      nil,
+    })
+    h.eq({ view.tokens(240), view.tokens(21200), view.tokens(123456), view.tokens(1300000) }, {
+      "240",
+      "21.2k",
+      "123k",
+      "1.3M",
+    })
   end,
   ["render: a blank line after the heading where the message would merge with it"] = function()
     local function second(reply)
@@ -287,45 +294,37 @@ return {
     local r = view.render({ { n = 1, reply = "---\nmore" } }, { truncate = false })
     h.eq(r.sections[1].first, 3, "the message starts after the blank line")
   end,
-  ["oneline: pad lines up numbers and names, pad = false doesn't"] = function()
-    local r = view.render({ { n = 9, prompt = "a", reply = "b" }, { n = 10, prompt = "c", reply = "d" } }, {
-      truncate = false,
-      agent = "Claude",
-    })
+  ["oneline: pad lines up the fields and the messages, pad = false doesn't"] = function()
+    local turns = {
+      { n = 9, prompt = "a", reply = "b", time = "2026-11-11T09:30:00Z" },
+      { n = 10, prompt = "c", reply = "d", time = "2026-11-11T10:45:00Z" },
+    }
+    local r = view.render(turns, { truncate = false, agent = "Claude" })
     local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
     local function row(i)
       return vim.fn.join(
         vim.tbl_map(function(c)
           return c[1]
-        end, view.message_line(st, st.rendered.headings[i], 60)),
+        end, view.message_line(st, st.rendered.headings[i], 80)),
         ""
       )
     end
-    h.eq({ row(1), row(2), row(3) }, { " 9 · You     a", " 9 · Claude  b", "10 · You     c" })
-    st.heading = { pad = false }
-    h.eq({ row(1), row(2) }, { "9 · You  a", "9 · Claude  b" })
-    -- Bar style draws the time right-aligned over the row: the text leaves
-    -- room. Box style puts the time at the row's end.
-    local long = view.render({ { n = 1, prompt = string.rep("word ", 30), reply = "b" } }, { truncate = false })
-    long.headings[1].time = "2026-11-11T09:30:00Z"
-    st.rendered = long
-    local clock = view.clock("2026-11-11T09:30:00Z")
-    st.style = "bar"
-    h.eq(vim.fn.strdisplaywidth(row(1)), 60 - #clock - 1)
-    st.style = "box"
-    h.eq(vim.fn.strdisplaywidth(row(1)), 60)
-    h.truthy(row(1):find("… " .. clock .. "$"), row(1))
-    st.heading = { time = false }
-    h.eq(vim.fn.strdisplaywidth(row(1)), 60)
-  end,
-  ["show: heading.time = false leaves out the time"] = function()
-    reset()
-    local turns = { { n = 1, prompt = "Hi", reply = "Yo", time = "2026-11-11T09:30:00Z" } }
-    local _, buf = show(turns, { heading = { time = false } })
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
-      h.truthy(m[4].virt_text_pos ~= "right_align", "a time was shown")
+    local t1, t2 = view.clock(turns[1].time), view.clock(turns[2].time)
+    -- The numbers line up on the left, and every heading is as wide as the
+    -- widest one, so the text starts in one column.
+    local head = " #9/10 · You · " .. t1
+    local w = vim.fn.strdisplaywidth(head)
+    local function to_width(text)
+      return text .. string.rep(" ", w - vim.fn.strdisplaywidth(text))
     end
-    reset()
+    h.eq({ row(1), row(2), row(3), row(4) }, {
+      head .. "  a",
+      to_width(" #9/10 · Claude") .. "  b",
+      "#10/10 · You · " .. t2 .. "  c",
+      to_width("#10/10 · Claude") .. "  d",
+    })
+    st.heading = { pad = false }
+    h.eq({ row(1), row(2) }, { "#9/10 · You · " .. t1 .. "  a", "#9/10 · Claude  b" })
   end,
   ["clock: local time today, with the date before"] = function()
     local t = view.epoch("2026-11-11T09:30:00.123Z")
@@ -398,22 +397,22 @@ return {
       end
     end
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    -- The heading row adds up to the box width: " " + heading + eol gap + fill + time.
+    -- The heading row adds up to the box width: " " + heading + eol gap + fill.
     local top = by_row[0][1]
     h.eq(top[1], "eol")
-    local clock = view.clock("2026-11-11T09:30:00Z")
-    h.truthy(top[2]:find(clock .. "$"), top[2])
+    h.truthy(lines[1]:find(view.clock("2026-11-11T09:30:00Z") .. "$"), lines[1])
     h.eq(1 + vim.fn.strdisplaywidth(lines[1]) + 1 + vim.fn.strdisplaywidth(top[2]), 41)
     h.eq(by_row[2][1], { "overlay", string.rep("─", 41) }, "bottom border over the separator")
     local last = by_row[#lines - 1]
     h.eq(last[#last], { "overlay", string.rep("─", 41) }, "over the blank line after the last message")
-    -- In one-line mode the time moves into the row.
+    local clock = view.clock("2026-11-11T09:30:00Z")
+    -- In one-line mode the heading, with its time, starts the row.
     local st = view.state[buf]
     local row = table.concat(vim.tbl_map(function(c)
       return c[1]
     end, view.message_line(st, st.rendered.headings[1], 40)))
-    h.truthy(row:find(clock .. "$"), row)
-    h.eq(vim.fn.strdisplaywidth(row), 40)
+    h.truthy(row:find("^#1/2 · You · " .. clock .. "  "), row)
+    h.truthy(vim.fn.strdisplaywidth(row) <= 40, row)
     reset()
   end,
   ["show: lines wrap at the window's width when it is narrower than view.wrap"] = function()
@@ -449,9 +448,9 @@ return {
     end
     h.eq(vim.fn.foldclosed(vim.fn.line(".")), hd[2].line, "cursor on the same message")
     local text = vim.fn.foldtextresult(hd[1].line)
-    h.eq(text, "1 · U You    First?", "You padded to the width of Agent")
+    h.eq(text, "#1/2 · U You  First?", "the heading padded to the width of the reply's")
     local reply = vim.fn.foldtextresult(hd[2].line)
-    h.truthy(reply:find("^1 · Agent  a1 x+ a2"), reply)
+    h.truthy(reply:find("^#1/2 · Agent  a1 x+"), reply)
     h.truthy(vim.fn.strdisplaywidth(reply) <= 60, "fits the window: " .. reply)
     h.truthy(reply:find("…$"), reply)
     st.wrap = 40
@@ -713,15 +712,15 @@ return {
       local _, buf = view.current()
       h.eq(vim.api.nvim_buf_get_name(buf), "eunoe://claude/abc-123")
       local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-      h.truthy(text:find("2 · You\nsay hi again", 1, true), text)
-      h.truthy(text:find("2 · Claude\n", 1, true), text)
-      local icons = {}
-      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
-        if m[4].virt_text and m[4].virt_text_pos == "inline" and m[4].virt_text[1][1] ~= " " then
-          icons[m[4].virt_text[1][1]] = m[4].virt_text[1][2]
+      h.truthy(text:find("#2/2 · .-You · .-\nsay hi again"), text)
+      h.truthy(text:find("#2/2 · .-Claude\n"), text)
+      local groups = {}
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
+        if m[4].hl_group then
+          groups[m[4].hl_group] = true
         end
       end
-      h.eq(icons, { ["\u{f007} "] = "EunoeUser", ["\u{ec82} "] = "EunoeAgentClaude" })
+      h.eq(groups, { EunoeUser = true, EunoeAgentClaude = true }, "the speakers' icons and names")
       vim.cmd("Eunoe")
       h.eq(view.current(), nil, "second :Eunoe closes")
       -- After a /clear: the sessions file points at an id without transcript.

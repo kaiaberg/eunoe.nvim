@@ -107,17 +107,17 @@ to the split to use its keys or quote from it:
 
 Turns are numbered, so "turn 6, point 2" means the same thing to you and
 the agent. Each message sits in a box in its speaker's
-[color](#colors) (gray for you, orange for Claude), each heading has an
+[color](#colors) (gray for you, orange for Claude). Each heading has an
 icon (left out in these examples), and your prompts show their time. The
 box is open on the right, so long code lines don't break it, and it
 needs no extra lines: its top is the heading, its bottom the blank line
 between messages. `view = { style = "bar" }` shows a bar next to each
-message instead. What the headings show is
-[configurable](#configuration).
+message instead. What the headings show is a
+[template](#heading-format).
 
-The box, the icons and the time are drawn on top of the text: the
-buffer line is just `6 · You`, so `/6 ·` finds turn 6 and yanking copies
-no icons. The headings aren't Markdown `#` headings, so Markdown
+The box is drawn on top of the text, and the heading line is the text of
+the heading itself (`#6/12 · You · 09:30`), so `/#6/` finds turn 6. The
+headings aren't Markdown `#` headings, so Markdown
 renderers like
 [render-markdown.nvim](https://github.com/MeanderingProgrammer/render-markdown.nvim)
 leave them alone. The rest is plain read-only Markdown: search it, yank
@@ -222,13 +222,13 @@ Use it to skim a long session or find a message, then open it with `o`
 or `za`:
 
 ```
-6 · You     Can you make the parser skip system reminders?
-6 · Claude  Yes. Three changes: skip the tags, keep the order, and…
-7 · You     Why drop empty turns?
+#6/12 · You · 09:30  Can you make the parser skip system reminders?
+#6/12 · Claude       Yes. Three changes: skip the tags, keep the order…
+#7/12 · You · 09:41  Why drop empty turns?
 ```
 
-Numbers and names are padded to the same width so the messages line up
-(`heading.pad`).
+Numbers are padded to the same width, and the headings too, so the
+messages line up (`heading.pad`).
 
 Searching with `/` opens the messages that match. Expanded mode shows
 everything, e.g. to read or search a whole session.
@@ -355,15 +355,13 @@ require("eunoe").setup({
     -- Leave the newest reply unfolded.
     open_latest = true,
   },
-  -- What the message headings show: "6 · <icon> Claude", the time on
-  -- the right.
+  -- What the message headings show, as a template (see "Heading format").
   heading = {
-    -- The turn number, as a format string: {n} is this turn's number,
-    -- {total} the turns in the session, e.g. "{n} out of {total}".
-    -- true is "{n}", false hides the number.
-    number = "#{n}/{total}",
-    -- The · after the number.
-    separator = true,
+    -- The heading lines of your prompts and of the agent's replies.
+    format = {
+      user = "#{n}/{total} · {icon} {name} · {time}",
+      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+    },
     -- Icons before the names (Nerd Font glyphs). false turns them off,
     -- e.g. without a Nerd Font.
     icons = {
@@ -372,12 +370,7 @@ require("eunoe").setup({
       -- nf-md-robot for agents without one.
       agent = nil,
     },
-    -- The speaker's name: "You", "Claude".
-    names = true,
-    -- The time of each prompt, at the right end of its heading.
-    time = true,
-    -- In one-line mode, pad numbers and names to the same width, so the
-    -- messages line up.
+    -- In one-line mode, line the numbers and the messages up.
     pad = true,
   },
 })
@@ -386,6 +379,45 @@ require("eunoe").setup({
 The Claude icon (nf-cod-claude) is only in recent Nerd Fonts releases. If
 it shows as a box while the other icons work, update the font, or use
 the robot instead: `heading = { icons = { agent = "\u{f06a9}" } }`.
+
+### Heading format
+
+`heading.format` is a template for each heading: one for your prompts
+(`user`) and one for the agent's replies (`agent`). A plain string sets
+both. Placeholders are in braces:
+
+| Placeholder | Shows | Your prompts | Replies |
+|---|---|---|---|
+| `{n}` | The turn number | yes | yes |
+| `{total}` | The turns in the session | yes | yes |
+| `{icon}` | The speaker's icon | yes | yes |
+| `{name}` | "You", or the agent's name | yes | yes |
+| `{time}` | The prompt's time, or the reply's when there's no prompt | yes | when there's no prompt |
+| `{duration}` | How long the reply took, e.g. `45s`, `3m 12s` | | yes |
+| `{model}` | The reply's model | | yes |
+| `{input}` | The input tokens of the reply's requests, cache included, e.g. `21.2k` | | yes |
+| `{output}` | The output tokens of the reply's requests, e.g. `240` | | yes |
+
+The defaults:
+
+```lua
+format = {
+  user = "#{n}/{total} · {icon} {name} · {time}",
+  agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+}
+```
+
+The template is split into fields at `·`. A field whose placeholders are
+all empty is left out with its `·`, and `[…]` is a group: it's shown
+(brackets included) only when a placeholder inside has a value, so
+`[{model}]` disappears when the model is unknown. `**text**` is bold in
+the speaker's color, like `{icon}` and `{name}`; everything else is plain
+text. For example:
+
+```lua
+format = { agent = "{n} out of {total} · {name} · {duration}" }
+format = "**#{n}** {name} [{model}] · {output} out"
+```
 
 `setup()` warns about unknown options and wrong values, and
 `:checkhealth eunoe` lists them again.
@@ -401,7 +433,6 @@ overwrites a group a colorscheme or you set.
 | `EunoeUser` | Your prompts' headings and boxes: slate gray `#8A93A6`, adjusted |
 | `EunoeAgent` | Agents without a color of their own: linked to `Title` |
 | `EunoeAgentClaude` | Claude Code's replies: Claude's orange `#D97757`, adjusted |
-| `EunoeTime` | The time on the prompt headings: linked to `Comment` |
 | `EunoeOneline` | The text in one-line mode: linked to `Normal` |
 | `EunoeFolded` | Closed folds in the split (it maps `Folded` to this): linked to `Normal` |
 | `EunoeTruncated` | The "… 23 more lines" line: linked to `Comment` |

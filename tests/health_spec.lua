@@ -84,17 +84,23 @@ return {
     h.eq(config.validate({ truncate = false, view = { right = { wrap = false } }, keys = { quote = false } }), {})
     h.eq(config.validate({ heading = { icons = false, pad = false } }), {})
     h.eq(config.validate({ heading = { icons = { agent = "A" } } }), {})
-    h.eq(config.validate({ heading = { number = "{n} of {total}" } }), {})
-    h.eq(config.validate({ heading = { number = 3 } }), {
-      "heading.number: expected true, false or a format string, got 3",
+    h.eq(config.validate({ heading = { format = "{n} of {total}" } }), {})
+    h.eq(config.validate({ heading = { format = "**{n}** {name} {model}" } }), {})
+    h.eq(config.validate({ heading = { format = 3 } }), {
+      "heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output), got 3",
     })
-    h.eq(config.validate({ heading = { icons = { user = 1 }, time = "yes" } }), {
+    h.eq(config.validate({ heading = { format = "{n} {nope}" } }), {
+      'heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output), got "{n} {nope}"',
+    })
+    h.eq(config.validate({ heading = { icons = { user = 1 }, pad = "yes" } }), {
       "heading.icons.user: expected a string, got 1",
-      'heading.time: expected true or false, got "yes"',
+      'heading.pad: expected true or false, got "yes"',
     })
     config.setup({ heading = { icons = false } })
     h.eq(config.options.heading.icons, false)
-    h.eq(config.options.heading.number, "#{n}/{total}", "the rest keeps its defaults")
+    h.eq(config.options.heading.format.user, "#{n}/{total} · {icon} {name} · {time}", "the rest keeps its defaults")
+    h.eq(config.validate({ heading = { format = { agent = "{n} {model}" } } }), {})
+    h.eq(config.validate({ heading = { format = { reply = "{n}" } } }) ~= {}, true, "unknown role")
     config.setup({})
   end,
   ["validate: the layouts"] = function()
