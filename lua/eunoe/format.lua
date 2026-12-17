@@ -17,22 +17,6 @@ function M.duration(ms)
   return ("%dh %02dm"):format(math.floor(s / 3600), math.floor(s % 3600 / 60))
 end
 
---- A token count as `240`, `21.2k` or `1.3M`, or nil.
----@param n integer?
----@return string?
-function M.tokens(n)
-  if type(n) ~= "number" then
-    return nil
-  elseif n < 1000 then
-    return tostring(n)
-  elseif n < 100000 then
-    return ("%.1fk"):format(n / 1000)
-  elseif n < 1000000 then
-    return ("%.0fk"):format(n / 1000)
-  end
-  return ("%.1fM"):format(n / 1000000)
-end
-
 --- A number with thousands separators: `1,615`.
 ---@param n integer
 ---@return string

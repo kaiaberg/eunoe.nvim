@@ -75,15 +75,33 @@ return {
   ["heading: unknown placeholders are reported"] = function()
     h.eq(tpl.unknown("{n} {nope} {time} {nope}"), { "nope" })
     h.eq(tpl.unknown("{foo_bar} {in-put} {}"), { "foo_bar", "in-put", "" }, "anything in braces")
-    h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {model} {input} {output}"), {})
+    h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {.message.model} {.a_b-c}"), {})
+    h.eq(tpl.unknown("{model} {record} {.} {.a.} {.a..b} {a.b}"), { "model", "record", ".", ".a.", ".a..b", "a.b" })
   end,
   ["heading: optional [groups] go when their placeholders are empty"] = function()
-    h.eq(text("{name} [{model}]", { name = "Claude", model = "opus" }), "Claude [opus]")
-    h.eq(text("{name} [{model}]", { name = "You" }), "You")
-    h.eq(text("{name} [{model}] · {time}", { name = "You", time = "09:30" }), "You · 09:30")
+    h.eq(text("{name} [{duration}]", { name = "Claude", duration = "3s" }), "Claude [3s]")
+    h.eq(text("{name} [{duration}]", { name = "You" }), "You")
+    h.eq(text("{name} [{duration}] · {time}", { name = "You", time = "09:30" }), "You · 09:30")
     h.eq(text("[{n} of {total}]", { n = "1", total = "3" }), "[1 of 3]")
     h.eq(text("[plain]", {}), "[plain]", "a group without placeholders is always shown")
-    h.eq(text("[{model}]", {}), "", "the field goes with its group")
+    h.eq(text("[{duration}]", {}), "", "the field goes with its group")
+  end,
+  ["heading: a path shows a value of the message's record"] = function()
+    local values = {
+      name = "Claude",
+      record = {
+        type = "assistant",
+        gitBranch = "main",
+        message = { model = "opus", usage = { output = 93 }, none = vim.NIL },
+      },
+    }
+    h.eq(text("{.type} {.gitBranch} {.message.model}", values), "assistant main opus")
+    h.eq(text("{name} [{.message.model}] · {.message.usage.output} out", values), "Claude [opus] · 93 out")
+    h.eq(text("{name} · {.nope} · {.type.x} · {.message} · {.message.none} · {.no.pe}", values), "Claude")
+    h.eq(text("{name} [{.message.model}]", { name = "You" }), "You", "no record")
+    h.eq(text("{name} · {record}", values), "Claude", "an unknown name is empty")
+    h.eq(text("{.text}", { record = { text = " two\nlines\t" } }), "two lines", "a heading is one line")
+    h.eq(tpl.spans((tpl.render("{name} **{.type}**", values))), { { 0, 6 }, { 7, 16 } })
   end,
   ["heading: an unmatched ] is text"] = function()
     h.eq(text("{n}]", { n = "2" }), "2]")
@@ -101,6 +119,6 @@ return {
   end,
   ["heading: the default is the number, the icon and the name, then the time"] = function()
     h.eq(tpl.DEFAULTS.user, "#{n}/{total} · {icon} {name} · {time}")
-    h.eq(tpl.DEFAULTS.agent, "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}")
+    h.eq(tpl.DEFAULTS.agent, "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}")
   end,
 }

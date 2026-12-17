@@ -93,14 +93,17 @@ return {
   end,
   ["show: brackets in a heading aren't concealed as a Markdown link"] = function()
     reset()
-    local _, buf = show({ { n = 1, reply = "Hello", model = "opus" } }, { heading = { format = "{n} [{model}]" } })
+    local _, buf = show(
+      { { n = 1, reply = "Hello", duration_ms = 3000 } },
+      { heading = { format = "{n} [{duration}]" } }
+    )
     local got = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
       if m[4].conceal then
         got[#got + 1] = { m[2], m[3], m[4].end_col, m[4].conceal }
       end
     end
-    h.eq(got, { { 0, 2, 3, "[" }, { 0, 7, 8, "]" } }, "concealed with themselves")
+    h.eq(got, { { 0, 2, 3, "[" }, { 0, 5, 6, "]" } }, "concealed with themselves")
     reset()
   end,
   ["oneline: the numbers and the messages line up"] = function()
@@ -147,18 +150,18 @@ return {
       end, r.messages)
     end
     local turns = {
-      { n = 9, prompt = "TEXT", reply = "TEXT", model = "a-long-model-name" },
-      { n = 10, prompt = "TEXT", reply = "TEXT", model = "m" },
+      { n = 9, prompt = "TEXT", reply = "TEXT", reply_record = { model = "a-long-model-name" } },
+      { n = 10, prompt = "TEXT", reply = "TEXT", reply_record = { model = "m" } },
     }
     local want = #"10 · Claude [a-long-model-name]  " - 1 -- the · is two bytes
-    h.eq(columns(turns, "{n} · {name} [{model}]"), { want, want, want, want })
-    -- Fields that differ don't share a width: nothing pads the 5 here.
-    local r = render.render({ { n = 1, prompt = "a", reply = "b", output_tokens = 5 } }, {
+    h.eq(columns(turns, "{n} · {name} [{.model}]"), { want, want, want, want })
+    -- Fields that differ don't share a width: nothing pads the 1 here.
+    local r = render.render({ { n = 1, prompt = "a", reply = "b" } }, {
       truncate = false,
-      heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
+      heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {n}" } },
     })
     local st = { rendered = r, speakers = h.speakers() }
-    h.eq(draw.message_line(st, r.messages[2], 90)[3][1], "5")
+    h.eq(draw.message_line(st, r.messages[2], 90)[3][1], "1")
   end,
   ["show: the left column"] = function()
     reset()

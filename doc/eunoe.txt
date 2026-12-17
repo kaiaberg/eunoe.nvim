@@ -74,7 +74,7 @@ heading: >
   ╭─ #6/12 · You · 09:30 ───────────────────────────────────────
   │ Can you make the parser skip system reminders?
   ╰────────────────────────────────────────────────────────────
-  ╭─ #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31 ─────────────────
+  ╭─ #6/12 · Claude [claude-opus-5-5] · ⏱ 45s · 09:31 ──────────
   │ Yes. Three changes: …
   ╰────────────────────────────────────────────────────────────
 <
@@ -214,9 +214,9 @@ that, the mode is kept when you press `R` or open the split again.
 
 In one-line mode each message shows its heading and the start of its
 text, up to |eunoe-config-wrap| characters or the window width: >
-  #6/12 · You · 09:30                        Can you skip system reminders?
-  #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
-  #7/12 · You · 09:41                        Why drop empty turns?
+  #6/12 · You · 09:30                               Can you skip reminders?
+  #6/12 · Claude [claude-opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
+  #7/12 · You · 09:41                               Why drop empty turns?
 <
 Use it to skim a long session or find a message, then press `o` or |za|
 on it. Searching with |/| opens the messages that match ('foldopen').
@@ -334,7 +334,7 @@ The defaults: >lua
     heading = {
       format = {
         user = "#{n}/{total} · {icon} {name} · {time}",
-        agent = "#{n}/{total} · {icon} {name} [{model}]"
+        agent = "#{n}/{total} · {icon} {name} [{.message.model}]"
           .. " · ⏱ {duration} · {time}",
       },
       icons = {
@@ -440,7 +440,8 @@ heading ~
     (`user`) and one for the agent's replies (`agent`); a string sets
     both. The defaults: >
       user  = "#{n}/{total} · {icon} {name} · {time}"
-      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}"
+      agent = "#{n}/{total} · {icon} {name} [{.message.model}]"
+        .. " · ⏱ {duration} · {time}"
 <
     `format`      Placeholders in braces:
 
@@ -452,21 +453,17 @@ heading ~
                                finished, in local time: `09:30` today,
                                `Nov 10 09:30` before.
                   {duration}   Replies: how long the reply took, `3m 12s`.
-                  {model}      Replies: the model, without the agent's name
-                               in front: `opus-5-5`.
-                  {input}      Replies: input tokens of its requests, cache
-                               included: `21.2k`.
-                  {output}     Replies: output tokens: `240`.
+                  {.path}      Any value of the message's JSON record, see
+                               |eunoe-heading-paths|.
 
-                  Your prompts only have {n}, {total}, {icon}, {name} and
-                  {time}. Fields are separated by `·`; a field whose
+                  Fields are separated by `·`; a field whose
                   placeholders are all empty is left out, with its `·`.
                   `[…]` is shown, brackets included, only when a
                   placeholder inside has a value. `**text**` is bold in
                   the speaker's color, as are {icon} and {name}; the rest
                   is plain. For example: >
                     format = { agent = "{n} out of {total} · {name}" }
-                    format = "**#{n}** {name} [{model}] · {output} out"
+                    format = "**#{n}** {name} [{.message.model}]"
 <
     In one-line mode (|eunoe-modes|) the numbers and the messages line up,
     here with "#{n}/{total} · {name}": >
@@ -475,6 +472,22 @@ heading ~
                     #10/10 · You     tag v0.1.0
                     #10/10 · Claude  Tagged.
 <
+
+                                                         *eunoe-heading-paths*
+    A placeholder with a leading dot is a path into the JSON record that
+    the agent wrote for the message, as in `jq`. For Claude Code:
+
+      {.message.model}   Replies: `claude-opus-5-5`.
+      {.effort}          Replies: `medium`.
+      {.gitBranch}       `main`
+      {.cwd}             `/home/you/project`
+      {.version}         Claude Code's version: `2.1.347`.
+
+    A reply can have many records; paths read its last one. Values are
+    shown as they are stored, and a path that leads to nothing, or not to
+    text or a number, is empty. To see what there is, look at a line of the
+    session's `.jsonl` file in `~/.claude/projects`. The format is internal
+    to Claude Code, so a path can stop working after an update.
 
                                                           *eunoe-config-icons*
 heading.icons ~
@@ -546,7 +559,8 @@ eunoe.turns({opts}, {cb})
       { n = 6, prompt = "…", reply = "…", time = "2026-11-11T09:30:00Z" }
 <
     and, when known, `reply_time` (when the reply finished), `duration_ms`,
-    `model`, `input_tokens` (cache included) and `output_tokens`.
+    and `prompt_record` and `reply_record`, the JSON records of the prompt
+    and of the reply's last part, as the agent wrote them.
     `session` has `id`, `pid`, `reader`, `transcript` and `via`
     (`"parent"` or `"cwd"`, see |eunoe-session|). If no session is found,
     eunoe reports it and {cb} isn't called.

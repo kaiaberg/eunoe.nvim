@@ -98,7 +98,7 @@ to the split to use its keys or quote from it:
 ╭─ #6/12 · You · 09:30 ───────────────────────────────────────
 │ Can you make the parser skip system reminders?
 ╰────────────────────────────────────────────────────────────
-╭─ #6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31 ─────────────────
+╭─ #6/12 · Claude [claude-opus-5-5] · ⏱ 45s · 09:31 ──────────
 │ Yes. Three changes:
 │
 │ 1. …
@@ -220,9 +220,9 @@ Use it to skim a long session or find a message, then open it with `za`,
 or all of them with `p`:
 
 ```
-#6/12 · You · 09:30                        Can you skip system reminders?
-#6/12 · Claude [opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
-#7/12 · You · 09:41                        Why drop empty turns?
+#6/12 · You · 09:30                               Can you skip system reminders?
+#6/12 · Claude [claude-opus-5-5] · ⏱ 45s · 09:31  Yes. Three changes:…
+#7/12 · You · 09:41                               Why drop empty turns?
 ```
 
 Numbers are padded to the same width, and the headings too, so the
@@ -350,7 +350,7 @@ require("eunoe").setup({
     -- The heading lines of your prompts and of the agent's replies.
     format = {
       user = "#{n}/{total} · {icon} {name} · {time}",
-      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+      agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
     },
     -- Icons before the names (Nerd Font glyphs). false turns them off,
     -- e.g. without a Nerd Font.
@@ -382,29 +382,44 @@ both. Placeholders are in braces:
 | `{name}` | "You", or the agent's name | yes | yes |
 | `{time}` | When the prompt was sent, or the reply finished: `09:30` today, `Nov 10 09:30` before | yes | yes |
 | `{duration}` | How long the reply took, e.g. `45s`, `3m 12s` | | yes |
-| `{model}` | The reply's model, without the agent's name in front, e.g. `opus-5-5` | | yes |
-| `{input}` | The input tokens of the reply's requests, cache included, e.g. `21.2k` | | yes |
-| `{output}` | The output tokens of the reply's requests, e.g. `240` | | yes |
+| `{.path}` | Any value of the message's JSON record, e.g. `{.message.model}` | yes | yes |
+
+The leading dot makes a placeholder a path into the JSON record that the
+agent wrote for the message, as in `jq`. For Claude Code:
+
+| Path | Example | Your prompts | Replies |
+|---|---|---|---|
+| `{.message.model}` | `claude-opus-5-5` | | yes |
+| `{.effort}` | `medium` | | yes |
+| `{.gitBranch}` | `main` | yes | yes |
+| `{.cwd}` | `/home/you/project` | yes | yes |
+| `{.version}` | `2.1.347` | yes | yes |
+
+A reply can have many records; paths read its last one. Values are shown as
+they are stored, and a path that leads to nothing, or not to text or a
+number, is empty. To see what there is, look at a line of the session's
+`.jsonl` file in `~/.claude/projects`. The format is internal to Claude
+Code, so a path can stop working after an update.
 
 The defaults:
 
 ```lua
 format = {
   user = "#{n}/{total} · {icon} {name} · {time}",
-  agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
 }
 ```
 
 The template is split into fields at `·`. A field whose placeholders are
 all empty is left out with its `·`, and `[…]` is a group: it's shown
 (brackets included) only when a placeholder inside has a value, so
-`[{model}]` disappears when the model is unknown. `**text**` is bold in
+`[{.message.model}]` disappears when the model is unknown. `**text**` is bold in
 the speaker's color, like `{icon}` and `{name}`; everything else is plain
 text. For example:
 
 ```lua
 format = { agent = "{n} out of {total} · {name} · {duration}" }
-format = "**#{n}** {name} [{model}] · {output} out"
+format = "**#{n}** {name} [{.message.model}] · {.gitBranch}"
 ```
 
 `setup()` warns about unknown options and wrong values, and
@@ -476,8 +491,8 @@ eunoe.layout("right")     -- switch the layout; eunoe.layout() returns it
 
 -- The current session's turns, oldest first, for pickers and other
 -- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" },
--- and when known reply_time, duration_ms, model, input_tokens and
--- output_tokens.
+-- and when known reply_time, duration_ms, and prompt_record and
+-- reply_record: the JSON records as the agent wrote them.
 eunoe.turns({ n = 5 }, function(turns, session)
   -- session: { id, pid, reader, transcript, … }
 end)
@@ -580,7 +595,7 @@ require("eunoe").register_reader("myagent", {
   -- cb(turns), or cb(nil, err). A missing transcript: cb(nil, "ENOENT: …").
   read = function(transcript, cb)
     -- Optional per turn, for the headings: time and reply_time (ISO, UTC),
-    -- duration_ms, model, input_tokens, output_tokens.
+    -- duration_ms, and prompt_record and reply_record (tables) for paths.
     cb({ { n = 1, prompt = "…", reply = "…" } })
   end,
   -- Optional: label = "My Agent" (for messages), speaker = "Mine" (name

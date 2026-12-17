@@ -3,7 +3,8 @@
 ---
 --- A template is split into fields at "·". A field is literal text with
 --- placeholders (`{n}`, `{name}`, ...), `**bold**` spans and `[optional]`
---- groups. A field whose placeholders are all empty is left out, with its
+--- groups. `{.message.model}` is a path into the message's raw record, as
+--- in `jq`. A field whose placeholders are all empty is left out, with its
 --- separator; a group is left out when its placeholders are all empty.
 --- `{icon}` and `{name}` are in the speaker's color and bold, as are `**`
 --- spans; everything else is plain text.
@@ -20,9 +21,6 @@ M.PLACEHOLDERS = {
   name = true,
   time = true,
   duration = true,
-  model = true,
-  input = true,
-  output = true,
 }
 
 --- The templates when `heading.format` doesn't set them: your prompts
@@ -30,14 +28,36 @@ M.PLACEHOLDERS = {
 --- the reply took.
 M.DEFAULTS = {
   user = "#{n}/{total} · {icon} {name} · {time}",
-  agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
+  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
 }
 
 -- Placeholders always drawn in the speaker's style.
 local SPEAKER = { icon = true, name = true }
 -- Placeholders that are numbers: their fields pad on the left.
-local NUMERIC = { n = true, total = true, input = true, output = true }
+local NUMERIC = { n = true, total = true }
 local SEP = "·"
+
+--- Whether a placeholder is a path like `.message.model`.
+---@param name string
+---@return boolean
+local function is_path(name)
+  return name:find("^%.[%w_.-]*[%w_-]$") ~= nil and not name:find("..", 1, true)
+end
+
+--- A placeholder's text: its value, or what its path leads to in
+--- `values.record` when that's text or a number, on one line.
+---@param values table
+---@param name string
+---@return string?
+local function value_of(values, name)
+  if not is_path(name) then
+    return M.PLACEHOLDERS[name] and values[name] or nil
+  end
+  local v = vim.tbl_get(values.record or {}, unpack(vim.split(name:sub(2), ".", { plain = true })))
+  if type(v) == "string" or type(v) == "number" then
+    return vim.trim((tostring(v):gsub("%s+", " ")))
+  end
+end
 
 --- Whether items hold a placeholder, directly or in a group.
 ---@param items table[]
@@ -81,7 +101,7 @@ local function parse_field(s)
     end
   end
   while i <= #s do
-    local ph_s, ph_e, name = s:find("{(%w+)}", i)
+    local ph_s, ph_e, name = s:find("{([%w_.-]+)}", i)
     local bold_s = s:find("**", i, true)
     local open_s = s:find("[", i, true)
     local close_s = s:find("]", i, true)
@@ -138,14 +158,15 @@ function M.parse(fmt)
   return fields
 end
 
---- The placeholders in a template that aren't known: anything else in
---- braces, so typos like `{modle}` or `{foo_bar}` don't pass as text.
+--- The placeholders in a template that are neither known nor paths:
+--- anything else in braces, so typos like `{nmae}` or `{foo_bar}` don't pass
+--- as text.
 ---@param fmt string
 ---@return string[]
 function M.unknown(fmt)
   local bad = {}
   for name in fmt:gmatch("{([^{}]*)}") do
-    if not M.PLACEHOLDERS[name] and not vim.tbl_contains(bad, name) then
+    if not M.PLACEHOLDERS[name] and not is_path(name) and not vim.tbl_contains(bad, name) then
       bad[#bad + 1] = name
     end
   end
@@ -211,7 +232,7 @@ end
 
 --- Render items into `out`; true when a placeholder had a value.
 ---@param items table[]
----@param values table<string, string?>
+---@param values table
 ---@param out { text: string, speaker: boolean? }[]
 ---@return boolean
 local function render_items(items, values, out)
@@ -220,7 +241,7 @@ local function render_items(items, values, out)
     if it.lit then
       out[#out + 1] = { text = it.lit, speaker = it.bold or nil }
     elseif it.ph then
-      local v = values[it.ph]
+      local v = value_of(values, it.ph)
       if v and v ~= "" then
         any = true
         local speaker = (it.bold or SPEAKER[it.ph]) or nil
@@ -242,12 +263,13 @@ end
 
 --- Render a template.
 ---
---- `values` gives each placeholder's text; a missing or empty one is
---- empty. `pad` gives the width to pad each field to, by its template
---- text, so only equal fields of two templates share a width; only numeric
---- fields pad, on the left, so the numbers line up.
+--- `values` gives each placeholder's text, and the record for paths in
+--- `record`; a missing or empty one is empty. `pad` gives the width to pad
+--- each field to, by its template text, so only equal fields of two
+--- templates share a width; only numeric fields pad, on the left, so the
+--- numbers line up.
 ---@param fmt string
----@param values table<string, string?>
+---@param values table
 ---@param pad table<string, integer>?
 ---@return { text: string, speaker: boolean?, icon: boolean?, sep: boolean? }[] chunks
 ---@return table<string, integer> widths Each shown field's width, unpadded, by its template text.

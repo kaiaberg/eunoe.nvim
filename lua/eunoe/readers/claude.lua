@@ -28,9 +28,8 @@ M.color = "#D97757"
 ---@field interrupted boolean? The user interrupted the reply.
 ---@field reply_time string? ISO timestamp of the reply's last record: when it finished, or how far it got.
 ---@field duration_ms integer? How long the turn took (Claude Code's `turn_duration`).
----@field model string? The model that answered last.
----@field input_tokens integer? Input tokens of the turn's requests, cache included.
----@field output_tokens integer? Output tokens of the turn's requests.
+---@field prompt_record table? The prompt's record as the agent wrote it, for paths in headings.
+---@field reply_record table? The reply's last record.
 
 ---@class eunoe.ParseStats
 ---@field records integer Lines that decoded to a JSON object.
@@ -226,29 +225,6 @@ local function active_chain(lines)
   return chain, stats, durations
 end
 
---- Record an assistant record's model and usage on its turn. Claude Code
---- writes one record per content block, all with the same message id and
---- usage, so each id counts once.
-local function account(turn, rec)
-  local msg = rec.message
-  if type(msg) ~= "table" then
-    return
-  end
-  if type(msg.model) == "string" and msg.model:sub(1, 1) ~= "<" then
-    turn.model = msg.model
-  end
-  if type(msg.id) == "string" and type(msg.usage) == "table" then
-    local u = msg.usage
-    local function count(x)
-      return type(x) == "number" and x or 0
-    end
-    turn.usage[msg.id] = {
-      input = count(u.input_tokens) + count(u.cache_read_input_tokens) + count(u.cache_creation_input_tokens),
-      output = count(u.output_tokens),
-    }
-  end
-end
-
 --- Parse a transcript into turns.
 ---@param input string|string[] The file's contents, or its lines.
 ---@return eunoe.Turn[] turns Oldest first.
@@ -259,7 +235,13 @@ function M.parse(input)
 
   local turns, cur = {}, nil
   local function start(kind, text, rec)
-    cur = { prompt = text, time = rec.timestamp, command = kind == "command" or nil, parts = {}, usage = {} }
+    cur = {
+      prompt = text,
+      time = rec.timestamp,
+      command = kind == "command" or nil,
+      prompt_record = kind and rec or nil,
+      parts = {},
+    }
     turns[#turns + 1] = cur
   end
   for _, rec in ipairs(chain) do
@@ -276,7 +258,7 @@ function M.parse(input)
         start(nil, nil, rec)
       end
       if cur then
-        account(cur, rec)
+        cur.reply_record = rec
         cur.reply_time = rec.timestamp or cur.reply_time
         if text then
           cur.parts[#cur.parts + 1] = text
@@ -294,10 +276,6 @@ function M.parse(input)
   for _, t in ipairs(turns) do
     local reply = #t.parts > 0 and table.concat(t.parts, "\n\n") or nil
     if not (t.command and not reply) then
-      local input, output = 0, 0
-      for _, u in pairs(t.usage) do
-        input, output = input + u.input, output + u.output
-      end
       out[#out + 1] = {
         n = #out + 1,
         prompt = t.prompt,
@@ -307,9 +285,8 @@ function M.parse(input)
         interrupted = t.interrupted,
         reply_time = t.reply_time,
         duration_ms = t.duration_ms,
-        model = t.model,
-        input_tokens = next(t.usage) and input or nil,
-        output_tokens = next(t.usage) and output or nil,
+        prompt_record = t.prompt_record,
+        reply_record = t.reply_record,
       }
     end
   end

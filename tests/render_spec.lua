@@ -96,28 +96,21 @@ return {
     local shown = render.render({ turns[3] }, { truncate = false, heading = fmt, total = 3 })
     h.eq(first_heading(shown), "3 / 3 · You", "the total counts every turn, also when only the last are shown")
   end,
-  ["render: the reply's duration, model and tokens, and the prompt's time"] = function()
-    local turn = {
-      n = 1,
-      prompt = "Hi",
-      reply = "Yo",
-      time = "2026-11-11T09:30:00Z",
-      reply_time = "2026-11-11T09:33:00Z",
-      duration_ms = 192000,
-      model = "claude-opus-5-5",
-      input_tokens = 21200,
-      output_tokens = 240,
-    }
-    local r = render.render({ turn }, {
-      truncate = false,
-      speakers = h.speakers("Claude"),
-      heading = { format = "{time} · {duration} · {model} · {input} in · {output} out" },
-    })
-    h.eq(r.lines[1], format.clock("2026-11-11T09:30:00Z"))
-    h.eq(r.lines[4], format.clock("2026-11-11T09:33:00Z") .. " · 3m 12s · opus-5-5 · 21.2k in · 240 out")
-    turn.model = "other-model"
-    r = render.render({ turn }, { truncate = false, speakers = h.speakers("Claude"), heading = { format = "{model}" } })
-    h.eq(r.lines[4], "other-model", "only the agent's own name goes")
+  ["render: the duration is the reply's, times and paths are each message's own"] = function()
+    local r = render.render({
+      {
+        n = 1,
+        prompt = "Hi",
+        reply = "Yo",
+        time = "2026-11-11T09:30:00Z",
+        reply_time = "2026-11-11T09:33:00Z",
+        duration_ms = 192000,
+        prompt_record = { gitBranch = "main" },
+        reply_record = { gitBranch = "topic", message = { model = "opus" } },
+      },
+    }, { truncate = false, heading = { format = "{time} · {duration} · {.gitBranch} · {.message.model}" } })
+    h.eq(r.lines[1], format.clock("2026-11-11T09:30:00Z") .. " · main")
+    h.eq(r.lines[4], format.clock("2026-11-11T09:33:00Z") .. " · 3m 12s · topic · opus")
   end,
   ["render: a blank line after the heading where the message would merge with it"] = function()
     local function second(reply)

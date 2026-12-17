@@ -2,18 +2,12 @@ local h = require("helpers")
 local format = require("eunoe.format")
 
 return {
-  ["duration and tokens: how long, how many"] = function()
+  ["duration: how long"] = function()
     h.eq({ format.duration(45000), format.duration(192000), format.duration(3900000), format.duration(nil) }, {
       "45s",
       "3m 12s",
       "1h 05m",
       nil,
-    })
-    h.eq({ format.tokens(240), format.tokens(21200), format.tokens(123456), format.tokens(1300000) }, {
-      "240",
-      "21.2k",
-      "123k",
-      "1.3M",
     })
   end,
   ["clock: local time today, with the date before"] = function()

@@ -31,26 +31,23 @@ local M = {}
 ---@field format string|table? The heading template, or a `{ user, agent }` pair.
 
 --- The values of a heading's template for one message of a turn. The time
---- is when the prompt was sent or the reply finished. Duration, model and
---- tokens are the reply's; the model goes without the agent's name in front
---- (`claude-opus-5-5` is `opus-5-5`), which the heading shows already.
+--- is when the prompt was sent or the reply finished, the duration is the
+--- reply's. `record` is the message's raw record, for paths.
 ---@param turn eunoe.Turn
 ---@param role "prompt"|"reply"
 ---@param speaker eunoe.Speaker
 ---@param total integer
----@return table<string, string?>
+---@return table
 local function heading_values(turn, role, speaker, total)
   local v = { n = tostring(turn.n), total = tostring(total), name = speaker.name, icon = speaker.icon or nil }
   if role == "prompt" then
     v.time = format.clock(turn.time)
+    v.record = turn.prompt_record
   else
     -- Without a prompt, the turn's time is the reply's.
     v.time = format.clock(turn.reply_time or (not turn.prompt and turn.time or nil))
     v.duration = format.duration(turn.duration_ms)
-    local prefix = speaker.name:lower() .. "-"
-    v.model = turn.model and vim.startswith(turn.model, prefix) and turn.model:sub(#prefix + 1) or turn.model
-    v.input = format.tokens(turn.input_tokens)
-    v.output = format.tokens(turn.output_tokens)
+    v.record = turn.reply_record
   end
   return v
 end
