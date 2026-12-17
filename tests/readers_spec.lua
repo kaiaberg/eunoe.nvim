@@ -2,7 +2,6 @@ local h = require("helpers")
 local readers = require("eunoe.readers")
 local eunoe = require("eunoe")
 local state = require("eunoe.state")
-local view = require("eunoe.view")
 
 --- Run `fn` with a fresh registry and `vim.notify` captured; restore after.
 local function isolated(fn)

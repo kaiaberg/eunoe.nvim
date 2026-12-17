@@ -1,4 +1,6 @@
 local h = require("helpers")
+local autoclose = require("eunoe.autoclose")
+local draw = require("eunoe.draw")
 local format = require("eunoe.format")
 local render = require("eunoe.render")
 local text = require("eunoe.text")
@@ -304,7 +306,7 @@ return {
       return vim.fn.join(
         vim.tbl_map(function(c)
           return c[1]
-        end, view.message_line(st, st.rendered.messages[i], 80)),
+        end, draw.message_line(st, st.rendered.messages[i], 80)),
         ""
       )
     end
@@ -332,7 +334,7 @@ return {
       local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
       return vim.tbl_map(function(hd)
         local row = ""
-        for _, c in ipairs(view.message_line(st, hd, 90)) do
+        for _, c in ipairs(draw.message_line(st, hd, 90)) do
           row = row .. c[1]
         end
         return vim.fn.strdisplaywidth(row:sub(1, row:find("TEXT") - 1))
@@ -350,7 +352,7 @@ return {
       heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
     })
     local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
-    h.eq(view.message_line(st, r.messages[2], 90)[3][1], "5")
+    h.eq(draw.message_line(st, r.messages[2], 90)[3][1], "5")
   end,
   ["clock: local time today, with the date before"] = function()
     local t = format.epoch("2026-11-11T09:30:00.123Z")
@@ -372,7 +374,7 @@ return {
     local function column()
       local out = {}
       for l = 1, vim.api.nvim_buf_line_count(buf) do
-        out[#out + 1] = (view.left_column(win, l, 0))
+        out[#out + 1] = (draw.left_column(win, l, 0))
       end
       return out
     end
@@ -392,15 +394,15 @@ return {
       "│ ",
       "╰─",
     })
-    h.eq({ view.left_column(win, 5, 1) }, { "│ ", "EunoeAgent" }, "wrapped rows too")
-    h.eq((view.left_column(win, 12, -1)), "  ", "virtual lines")
+    h.eq({ draw.left_column(win, 5, 1) }, { "│ ", "EunoeAgent" }, "wrapped rows too")
+    h.eq((draw.left_column(win, 12, -1)), "  ", "virtual lines")
     vim.cmd("normal o")
-    h.eq((view.left_column(win, 1, 0)), "▎ ", "one-line rows get the bar")
+    h.eq((draw.left_column(win, 1, 0)), "▎ ", "one-line rows get the bar")
     vim.cmd("normal o")
     show(turns, { style = "bar", bar = "▎" })
     h.eq(column(), { "▎ ", "▎ ", "  ", "▎ ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  " })
     show(turns, { style = "bar", bar = false })
-    h.eq((view.left_column(win, 1, 0)), "", "no bar, no column")
+    h.eq((draw.left_column(win, 1, 0)), "", "no bar, no column")
     reset()
   end,
   ["show: the box's borders and the time"] = function()
@@ -436,7 +438,7 @@ return {
     local st = state.bufs[buf]
     local row = table.concat(vim.tbl_map(function(c)
       return c[1]
-    end, view.message_line(st, st.rendered.messages[1], 40)))
+    end, draw.message_line(st, st.rendered.messages[1], 40)))
     h.truthy(row:find("^#1/2 · You · " .. clock .. "  "), row)
     h.truthy(vim.fn.strdisplaywidth(row) <= 40, row)
     reset()
@@ -666,8 +668,8 @@ return {
   ["auto_close: quitting the last other window quits, the rest doesn't"] = function()
     reset()
     local quits = 0
-    local real = view._quit
-    view._quit = function()
+    local real = autoclose._quit
+    autoclose._quit = function()
       quits = quits + 1
     end
     local ok, err = pcall(function()
@@ -717,7 +719,7 @@ return {
       h.eq(#vim.api.nvim_list_tabpages(), tabs - 1, "the tab page closed")
       h.eq(quits, 1, "Neovim keeps running")
     end)
-    view._quit = real
+    autoclose._quit = real
     vim.cmd("silent! tabonly")
     reset()
     if not ok then

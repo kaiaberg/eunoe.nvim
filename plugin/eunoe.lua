@@ -73,5 +73,5 @@ vim.keymap.set("n", "<Plug>(eunoe-toggle)", function()
 end, { desc = "eunoe: toggle the conversation split" })
 
 vim.keymap.set("x", "<Plug>(eunoe-quote)", function()
-  require("eunoe.view").quote_visual()
+  require("eunoe.quote").visual()
 end, { desc = "eunoe: quote the selection into the prompt" })

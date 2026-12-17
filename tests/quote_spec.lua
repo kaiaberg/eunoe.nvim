@@ -1,7 +1,7 @@
 local h = require("helpers")
+local quote = require("eunoe.quote")
 local render = require("eunoe.render")
 local state = require("eunoe.state")
-local view = require("eunoe.view")
 
 local reset = h.reset
 
@@ -12,7 +12,7 @@ local function rendered(turns, wrap)
     return r.lines[l]
   end
   return r, function(l1, c1, l2, c2)
-    return view.selected_text(r, get, l1, c1, l2, c2)
+    return quote.selected_text(r, get, l1, c1, l2, c2)
   end
 end
 
@@ -74,7 +74,7 @@ return {
   end,
   ["insert_quote: below a line with text, cursor after the quote"] = function()
     local prompt_win, prompt_buf = setup({ "About this:", "more text" }, 1, TURNS)
-    view.insert_quote(prompt_win, "1. Parse.\n\n2. Render.")
+    quote.insert(prompt_win, "1. Parse.\n\n2. Render.")
     h.eq(vim.api.nvim_buf_get_lines(prompt_buf, 0, -1, false), {
       "About this:",
       "",
@@ -91,21 +91,21 @@ return {
   end,
   ["insert_quote: an empty prompt gets the quote and a line to type on"] = function()
     local prompt_win, prompt_buf = setup({ "" }, 1, TURNS)
-    view.insert_quote(prompt_win, "Parse.")
+    quote.insert(prompt_win, "Parse.")
     h.eq(vim.api.nvim_buf_get_lines(prompt_buf, 0, -1, false), { "> Parse.", "" })
     h.eq(vim.api.nvim_win_get_cursor(prompt_win)[1], 2)
     reset()
   end,
   ["insert_quote: a blank first line above text"] = function()
     local prompt_win, prompt_buf = setup({ "", "below" }, 1, TURNS)
-    view.insert_quote(prompt_win, "Q")
+    quote.insert(prompt_win, "Q")
     h.eq(vim.api.nvim_buf_get_lines(prompt_buf, 0, -1, false), { "> Q", "", "", "below" })
     h.eq(vim.api.nvim_win_get_cursor(prompt_win)[1], 2)
     reset()
   end,
   ["insert_quote: a blank line between text is replaced"] = function()
     local prompt_win, prompt_buf = setup({ "above", "", "below" }, 2, TURNS)
-    view.insert_quote(prompt_win, "Q")
+    quote.insert(prompt_win, "Q")
     h.eq(vim.api.nvim_buf_get_lines(prompt_buf, 0, -1, false), { "above", "", "> Q", "", "", "below" })
     h.eq(vim.api.nvim_win_get_cursor(prompt_win)[1], 4)
     reset()

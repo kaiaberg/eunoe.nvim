@@ -1,6 +1,7 @@
 -- The split's width, rewrapping on resize, zoom, the hint line and
 -- auto-open.
 local h = require("helpers")
+local winbar = require("eunoe.winbar")
 local layout = require("eunoe.layout")
 local state = require("eunoe.state")
 local view = require("eunoe.view")
@@ -239,7 +240,7 @@ return {
       local win, buf = show()
       local function on()
         local st = state.bufs[buf]
-        local items = view.hint_items(st)
+        local items = winbar.hint_items(st)
         local out = {}
         for _, item in ipairs(items) do
           if item.on then
@@ -262,7 +263,7 @@ return {
       local _, buf = show()
       local function defaults()
         local out = {}
-        for _, item in ipairs((view.hint_items(state.bufs[buf]))) do
+        for _, item in ipairs((winbar.hint_items(state.bufs[buf]))) do
           if item.default then
             out[#out + 1] = item.text
           end
