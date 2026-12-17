@@ -16,8 +16,9 @@ local M = {}
 ---@field folds eunoe.Fold[] The folds of its cut text. Links to artifacts stay out of them, so there can be several.
 ---@field source string[] Its original lines.
 ---@field values table<string, string?> The values of its heading's template.
----@field icons { col: integer, text: string }[] The speaker's icon as virtual text, with its space: 0-based byte column and text.
+---@field icons { col: integer, text: string }[] The heading's icons as virtual text, with their spaces: 0-based byte column and text.
 ---@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
+---@field links table<integer, boolean> The lines of `source` that are links to artifacts.
 
 ---@class eunoe.Fold
 ---@field first integer
@@ -34,6 +35,7 @@ local M = {}
 
 ---@class eunoe.HeadingOpts
 ---@field format string|table? The heading template, or a `{ user, agent }` pair.
+---@field icons { artifact: string? }|false|nil
 
 --- The values of a heading's template for one message of a turn. The time
 --- is when the prompt was sent or the reply finished, the duration is the
@@ -42,8 +44,9 @@ local M = {}
 ---@param role "prompt"|"reply"
 ---@param speaker eunoe.Speaker
 ---@param total integer
+---@param artifact_icon string|false|nil
 ---@return table
-local function heading_values(turn, role, speaker, total)
+local function heading_values(turn, role, speaker, total, artifact_icon)
   local v = { n = tostring(turn.n), total = tostring(total), name = speaker.name, icon = speaker.icon or nil }
   if role == "prompt" then
     v.time = format.clock(turn.time)
@@ -53,6 +56,10 @@ local function heading_values(turn, role, speaker, total)
     v.time = format.clock(turn.reply_time or (not turn.prompt and turn.time or nil))
     v.duration = format.duration(turn.duration_ms)
     v.record = turn.reply_record
+    local count = turn.artifacts and #turn.artifacts or 0
+    if count > 0 and artifact_icon and artifact_icon ~= "" then
+      v.artifacts = count > 1 and ("%s %d"):format(artifact_icon, count) or artifact_icon
+    end
   end
   return v
 end
@@ -153,6 +160,7 @@ end
 function M.render(turns, opts)
   local speakers = opts.speakers or { prompt = { name = "You" }, reply = { name = "Agent" } }
   local template = opts.heading and opts.heading.format
+  local icons = opts.heading and opts.heading.icons
   local total = math.max(opts.total or 0, #turns)
   for _, turn in ipairs(turns) do
     total = math.max(total, turn.n)
@@ -175,7 +183,8 @@ function M.render(turns, opts)
     lines[#lines + 1] = l
   end
   local function message(turn, role, body_text, links)
-    local values = heading_values(turn, role, speakers[role], total)
+    links = links or {}
+    local values = heading_values(turn, role, speakers[role], total, icons and icons.artifact)
     local chunks, widths = tpl.render(formats[role], values)
     for src, w in pairs(widths) do
       out.field_widths[src] = math.max(out.field_widths[src] or 0, w)
@@ -191,6 +200,7 @@ function M.render(turns, opts)
       values = values,
       icons = drawn,
       spans = tpl.spans(plain),
+      links = links,
     }
     messages[#messages + 1] = m
     local body, info = text.wrap(source, opts.wrap)
@@ -204,7 +214,7 @@ function M.render(turns, opts)
       out.info[#lines] = info[i]
     end
     local keep = limit and text.cut(body, limit)
-    m.folds = keep and cut_folds(body, info, links or {}, keep + 1, m.first - 1) or {}
+    m.folds = keep and cut_folds(body, info, links, keep + 1, m.first - 1) or {}
     add("")
     m.stop = #lines
   end

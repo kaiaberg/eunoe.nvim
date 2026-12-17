@@ -79,6 +79,22 @@ return {
     })
     h.eq(r.messages[4].source, { "[Artifact: C](https://x.test/c)" }, "no reply text")
   end,
+  ["render: the heading has an icon for artifacts, with their number when there are several"] = function()
+    local a, b = { title = "A", url = "https://x.test/a" }, { title = "B", url = "https://x.test/b" }
+    local function icons(artifacts, heading_icons)
+      local turns = { { n = 1, prompt = "Go", reply = "Done", duration_ms = 3000, artifacts = artifacts } }
+      local r = render.render(turns, { heading = { icons = heading_icons } })
+      h.eq(r.lines[r.messages[2].line], "#1/1 · Agent · ⏱ 3s", "not in the text")
+      h.eq(r.messages[1].icons, {}, "not on the prompt")
+      return vim.tbl_map(function(i)
+        return i.text
+      end, r.messages[2].icons)
+    end
+    h.eq(icons({ a }, { artifact = "W" }), { "W · " })
+    h.eq(icons({ a, b }, { artifact = "W" }), { "W 2 · " })
+    h.eq(icons(nil, { artifact = "W" }), {})
+    h.eq(icons({ a }, false), {})
+  end,
   ["render: links to artifacts stay out of the folds"] = function()
     local before, after = table.concat(h.long(6, "a"), "\n"), table.concat(h.long(3, "b"), "\n")
     local a = { title = "A", url = "https://x.test/a", at = #before }

@@ -202,6 +202,10 @@ a link to it, where it was published: >markdown
 turn shows once, with its last version. In compact mode the link stays
 visible when the text around it is folded.
 
+The heading of a reply with artifacts has an icon, with their number when
+there are several (|eunoe-config-icons|). With your own `heading.format`, add
+{artifacts} to it.
+
                                                                *eunoe-oneline*
                                                                  *eunoe-modes*
 Modes ~
@@ -346,11 +350,12 @@ The defaults: >lua
       format = {
         user = "#{n}/{total} · {icon} {name} · {time}",
         agent = "#{n}/{total} · {icon} {name} [{.message.model}]"
-          .. " · ⏱ {duration} · {time}",
+          .. " · {artifacts} · ⏱ {duration} · {time}",
       },
       icons = {
         user = "\u{f007}", -- nf-fa-user
         agent = nil,
+        artifact = "\u{eaae}", -- nf-cod-browser
       },
     },
   })
@@ -452,7 +457,7 @@ heading ~
     both. The defaults: >
       user  = "#{n}/{total} · {icon} {name} · {time}"
       agent = "#{n}/{total} · {icon} {name} [{.message.model}]"
-        .. " · ⏱ {duration} · {time}"
+        .. " · {artifacts} · ⏱ {duration} · {time}"
 <
     `format`      Placeholders in braces:
 
@@ -464,6 +469,9 @@ heading ~
                                finished, in local time: `09:30` today,
                                `Nov 10 09:30` before.
                   {duration}   Replies: how long the reply took, `3m 12s`.
+                  {artifacts}  Replies: an icon when there are artifacts
+                               (|eunoe-artifacts|), with their number when
+                               there are several.
                   {.path}      Any value of the message's JSON record, see
                                |eunoe-heading-paths|.
 
@@ -471,8 +479,8 @@ heading ~
                   placeholders are all empty is left out, with its `·`.
                   `[…]` is shown, brackets included, only when a
                   placeholder inside has a value. `**text**` is bold in
-                  the speaker's color, as are {icon} and {name}; the rest
-                  is plain. For example: >
+                  the speaker's color, as are {icon}, {name} and
+                  {artifacts}; the rest is plain. For example: >
                     format = { agent = "{n} out of {total} · {name}" }
                     format = "**#{n}** {name} [{.message.model}]"
 <
@@ -502,7 +510,7 @@ heading ~
 
                                                           *eunoe-config-icons*
 heading.icons ~
-    Icons before the names. They are Nerd Font glyphs
+    Icons in the headings. They are Nerd Font glyphs
     (https://www.nerdfonts.com); without a Nerd Font they show as boxes,
     so set `heading = { icons = false }`. Neovim can't tell which font
     the terminal uses.
@@ -511,6 +519,8 @@ heading.icons ~
     `agent`   The agent's replies, for every agent. `nil` uses the agent's
               own icon (Claude Code: nf-cod-claude), or nf-md-robot for
               agents without one.
+    `artifact`  A reply with artifacts, {artifacts} in |eunoe-config-heading|.
+              Default: nf-cod-browser.
 
     nf-cod-claude is only in recent Nerd Fonts releases. If the Claude
     icon shows as a box while the others work, update the font or use

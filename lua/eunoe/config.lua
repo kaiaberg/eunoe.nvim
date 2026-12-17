@@ -73,14 +73,15 @@ M.defaults = {
     --- templates; one string sets both. Placeholders: {n} the turn number,
     --- {total} the turns in the session, {icon} the speaker's icon, {name}
     --- "You" or "Claude", {time} when the prompt was sent or the reply
-    --- finished; for replies also {duration} ("1m 12s"). A path with a
-    --- leading dot, like {.message.model} or {.gitBranch}, shows that value
+    --- finished; for replies also {duration} ("1m 12s") and {artifacts}
+    --- (an icon when the reply has artifacts, with their number when
+    --- there are several). A path with a leading dot, like {.message.model} or {.gitBranch}, shows that value
     --- of the message's JSON record. Fields are separated by "·"; a field
     --- or a [group] whose placeholders are all empty is left out. **text**
-    --- is bold in the speaker's color, as are {icon} and {name}; the rest
-    --- is plain.
+    --- is bold in the speaker's color, as are {icon}, {name} and
+    --- {artifacts}; the rest is plain.
     format = vim.deepcopy(heading.DEFAULTS),
-    --- Icons before the names (Nerd Font glyphs). `false` turns them off,
+    --- Icons in the headings (Nerd Font glyphs). `false` turns them off,
     --- e.g. without a Nerd Font.
     icons = {
       --- Your prompts: nf-fa-user.
@@ -88,6 +89,8 @@ M.defaults = {
       --- The agent's replies; nil uses the agent's own icon (Claude Code:
       --- nf-cod-claude), or nf-md-robot for agents without one.
       agent = nil,
+      --- A reply with artifacts ({artifacts}): nf-cod-browser.
+      artifact = "\u{eaae}",
     },
   },
   --- Keys in the eunoe split (buffer-local). `false` leaves a key unmapped.
@@ -203,9 +206,9 @@ local SCHEMA = {
     fields = {
       format = opt(
         heading.valid,
-        "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, or a path like .message.model)"
+        "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, artifacts, or a path like .message.model)"
       ),
-      icons = { or_false = true, fields = { user = STRING, agent = STRING } },
+      icons = { or_false = true, fields = { user = STRING, agent = STRING, artifact = STRING } },
     },
   },
 }

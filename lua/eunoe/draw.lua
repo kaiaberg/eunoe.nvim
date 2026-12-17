@@ -106,6 +106,27 @@ function M.left_column(win, lnum, virtnum)
   return lnum == m.stop and "╰─" or "│ ", hl
 end
 
+--- The start of a message, on one line. Links to artifacts are left out when
+--- the heading has their icon, unless there's nothing else.
+---@param m eunoe.Message
+---@param template string The heading's template.
+---@return string
+local function preview(m, template)
+  if m.values.artifacts and template:find("{artifacts}", 1, true) then
+    local lines = {}
+    for i, line in ipairs(m.source) do
+      if not m.links[i] then
+        lines[#lines + 1] = line
+      end
+    end
+    local start = text.flatten(lines)
+    if start ~= "" then
+      return start
+    end
+  end
+  return text.flatten(m.source)
+end
+
 --- The closed message fold, in one-line mode: the heading with its colors,
 --- then the start of the message.
 ---@param st eunoe.State
@@ -128,7 +149,7 @@ function M.message_line(st, m, width)
   for _, c in ipairs(chunks) do
     push(c.text, c.speaker and sp.hl or "EunoeOneline")
   end
-  local start = text.flatten(m.source)
+  local start = preview(m, r.formats[m.role])
   if start ~= "" and width - used > 4 then
     push("  " .. text.clip(start, width - used - 2), "EunoeOneline")
   end

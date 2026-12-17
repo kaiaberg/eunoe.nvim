@@ -271,6 +271,26 @@ return {
     end
     reset()
   end,
+  ["oneline: links to artifacts give way to the heading's icon, if it shows"] = function()
+    local a = { title = "A", url = "https://x.test/a", at = 0 }
+    local function previews(heading)
+      reset()
+      show({ { n = 1, reply = "Done.", artifacts = { a } }, { n = 2, artifacts = { a } } }, {
+        mode = "oneline",
+        heading = heading,
+      })
+      return vim.tbl_map(function(m)
+        return vim.fn.foldtextresult(m.line)
+      end, state.of().rendered.messages)
+    end
+    h.eq(previews({ format = "{n} · {artifacts}", icons = { artifact = "W" } }), {
+      "1 · W  Done.",
+      "2 · W  [Artifact: A]",
+    })
+    h.eq(previews({ format = "{n} · {artifacts}", icons = false }), { "1  [Artifact: A] Done.", "2  [Artifact: A]" })
+    h.eq(previews({ format = "{n}" }), { "1  [Artifact: A] Done.", "2  [Artifact: A]" })
+    reset()
+  end,
   ["oneline: o folds every message to one line and back, the cursor stays"] = function()
     reset()
     local win, buf = show(TURNS, { speakers = h.speakers("Agent", { user = "U" }) })

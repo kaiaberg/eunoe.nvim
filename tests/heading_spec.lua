@@ -75,7 +75,7 @@ return {
   ["heading: unknown placeholders are reported"] = function()
     h.eq(tpl.unknown("{n} {nope} {time} {nope}"), { "nope" })
     h.eq(tpl.unknown("{foo_bar} {in-put} {}"), { "foo_bar", "in-put", "" }, "anything in braces")
-    h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {.message.model} {.a_b-c}"), {})
+    h.eq(tpl.unknown("{n} {total} {icon} {name} {time} {duration} {artifacts} {.message.model} {.a_b-c}"), {})
     h.eq(tpl.unknown("{model} {record} {.} {.a.} {.a..b} {a.b}"), { "model", "record", ".", ".a.", ".a..b", "a.b" })
   end,
   ["heading: optional [groups] go when their placeholders are empty"] = function()
@@ -119,6 +119,9 @@ return {
   end,
   ["heading: the default is the number, the icon and the name, then the time"] = function()
     h.eq(tpl.DEFAULTS.user, "#{n}/{total} · {icon} {name} · {time}")
-    h.eq(tpl.DEFAULTS.agent, "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}")
+    h.eq(
+      tpl.DEFAULTS.agent,
+      "#{n}/{total} · {icon} {name} [{.message.model}] · {artifacts} · ⏱ {duration} · {time}"
+    )
   end,
 }

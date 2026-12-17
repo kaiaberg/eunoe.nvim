@@ -6,8 +6,8 @@
 --- groups. `{.message.model}` is a path into the message's raw record, as
 --- in `jq`. A field whose placeholders are all empty is left out, with its
 --- separator; a group is left out when its placeholders are all empty.
---- `{icon}` and `{name}` are in the speaker's color and bold, as are `**`
---- spans; everything else is plain text.
+--- `{icon}`, `{name}` and `{artifacts}` are in the speaker's color and bold,
+--- as are `**` spans; everything else is plain text.
 local width_of = require("eunoe.text").width
 
 local M = {}
@@ -21,18 +21,21 @@ M.PLACEHOLDERS = {
   name = true,
   time = true,
   duration = true,
+  artifacts = true,
 }
 
 --- The templates when `heading.format` doesn't set them: your prompts
---- show the number, the name and the time; the agent's replies also what
---- the reply took.
+--- show the number, the name and the time; the agent's replies also whether
+--- they have artifacts and what the reply took.
 M.DEFAULTS = {
   user = "#{n}/{total} · {icon} {name} · {time}",
-  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
+  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · {artifacts} · ⏱ {duration} · {time}",
 }
 
 -- Placeholders always drawn in the speaker's style.
-local SPEAKER = { icon = true, name = true }
+local SPEAKER = { icon = true, name = true, artifacts = true }
+-- Placeholders that are icons, drawn as virtual text.
+local ICON = { icon = true, artifacts = true }
 -- Placeholders that are numbers: their fields pad on the left.
 local NUMERIC = { n = true, total = true }
 local SEP = "·"
@@ -245,7 +248,7 @@ local function render_items(items, values, out)
       if v and v ~= "" then
         any = true
         local speaker = (it.bold or SPEAKER[it.ph]) or nil
-        out[#out + 1] = { text = v, speaker = speaker, icon = it.ph == "icon" or nil }
+        out[#out + 1] = { text = v, speaker = speaker, icon = ICON[it.ph] }
       end
     else
       local inner = {}

@@ -87,10 +87,10 @@ return {
     h.eq(config.validate({ heading = { format = "{n} of {total}" } }), {})
     h.eq(config.validate({ heading = { format = "**{n}** {name} {.message.model}" } }), {})
     h.eq(config.validate({ heading = { format = 3 } }), {
-      "heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, or a path like .message.model), got 3",
+      "heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, artifacts, or a path like .message.model), got 3",
     })
     h.eq(config.validate({ heading = { format = "{n} {nope}" } }), {
-      'heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, or a path like .message.model), got "{n} {nope}"',
+      'heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, artifacts, or a path like .message.model), got "{n} {nope}"',
     })
     h.eq(config.validate({ heading = { icons = { user = 1 } } }), {
       "heading.icons.user: expected a string, got 1",

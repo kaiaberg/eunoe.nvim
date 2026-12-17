@@ -211,6 +211,11 @@ link to it in the reply, where it was published:
 several times in one turn shows once, with its last version. In compact
 mode the link stays visible when the text around it is folded.
 
+The heading of a reply with artifacts has an icon (nf-cod-browser), with
+their number when there are several, so you can find them in one-line mode.
+Change it with `heading = { icons = { artifact = "…" } }`. If you set your
+own [heading format](#heading-format), add `{artifacts}` to it.
+
 ## Modes: one line per message, everything open
 
 Every message is a fold, so the split has three modes:
@@ -364,15 +369,16 @@ require("eunoe").setup({
     -- The heading lines of your prompts and of the agent's replies.
     format = {
       user = "#{n}/{total} · {icon} {name} · {time}",
-      agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
+      agent = "#{n}/{total} · {icon} {name} [{.message.model}] · {artifacts} · ⏱ {duration} · {time}",
     },
-    -- Icons before the names (Nerd Font glyphs). false turns them off,
+    -- Icons in the headings (Nerd Font glyphs). false turns them off,
     -- e.g. without a Nerd Font.
     icons = {
       user = "\u{f007}", -- nf-fa-user
       -- nil: the agent's own icon (Claude Code: nf-cod-claude), or
       -- nf-md-robot for agents without one.
       agent = nil,
+      artifact = "\u{eaae}", -- nf-cod-browser: a reply with artifacts
     },
   },
 })
@@ -396,6 +402,7 @@ both. Placeholders are in braces:
 | `{name}` | "You", or the agent's name | yes | yes |
 | `{time}` | When the prompt was sent, or the reply finished: `09:30` today, `Nov 10 09:30` before | yes | yes |
 | `{duration}` | How long the reply took, e.g. `45s`, `3m 12s` | | yes |
+| `{artifacts}` | An icon when the reply has [artifacts](#artifacts), with their number when there are several | | yes |
 | `{.path}` | Any value of the message's JSON record, e.g. `{.message.model}` | yes | yes |
 
 The leading dot makes a placeholder a path into the JSON record that the
@@ -420,7 +427,7 @@ The defaults:
 ```lua
 format = {
   user = "#{n}/{total} · {icon} {name} · {time}",
-  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · ⏱ {duration} · {time}",
+  agent = "#{n}/{total} · {icon} {name} [{.message.model}] · {artifacts} · ⏱ {duration} · {time}",
 }
 ```
 
@@ -428,8 +435,8 @@ The template is split into fields at `·`. A field whose placeholders are
 all empty is left out with its `·`, and `[…]` is a group: it's shown
 (brackets included) only when a placeholder inside has a value, so
 `[{.message.model}]` disappears when the model is unknown. `**text**` is bold in
-the speaker's color, like `{icon}` and `{name}`; everything else is plain
-text. For example:
+the speaker's color, like `{icon}`, `{name}` and `{artifacts}`; everything
+else is plain text. For example:
 
 ```lua
 format = { agent = "{n} out of {total} · {name} · {duration}" }
