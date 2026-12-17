@@ -48,13 +48,8 @@ return {
     h.truthy(code, "example not found")
     local view = require("eunoe.view")
     assert(loadstring(code))()
-    local win = view.show({ { n = 1, prompt = "Hi", reply = "Yo" } }, {
-      name = "eunoe://test/statusline",
+    local win = h.show({ { n = 1, prompt = "Hi", reply = "Yo" } }, {
       session = { reader = "claude", id = "abc", label = "Claude Code" },
-      truncate = false,
-      width = 60,
-      focus = true,
-      handlers = { close = view.close, reload = function() end },
     })
     h.eq(vim.wo[win].statusline, "Claude Code · turn 1/1 · compact")
     view.close()

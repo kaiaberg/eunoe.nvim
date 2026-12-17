@@ -13,39 +13,11 @@ local function long(n, prefix)
   return out
 end
 
---- Close every window but one and wipe eunoe buffers.
-local function reset()
-  vim.cmd("silent! only")
-  vim.cmd("enew")
-  for buf in pairs(view.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
-  end
-  view.state = {}
-  view.kept_mode = nil
-end
+local reset = h.reset
 
--- These tests are about the "right" layout: `wrap` and `width` in `extra`
--- are its options.
+--- A fixed width and no wrapping, unless `extra` sets them.
 local function show(turns, extra)
-  local opts = vim.tbl_extend("force", {
-    name = "eunoe://test/" .. tostring(math.random(1e9)),
-    truncate = { lines = 4, open_latest = true },
-    focus = true,
-    handlers = { close = view.close, reload = function() end },
-  }, extra or {})
-  local right = { width = 60, wrap = false, zoom = 0.9 }
-  if opts.wrap ~= nil then
-    right.wrap = opts.wrap
-  end
-  if opts.width ~= nil then
-    right.width = opts.width
-  end
-  opts.wrap, opts.width = nil, nil
-  opts.layout = "right"
-  opts.layouts = { right = right, top = { height = 0.4, wrap = false, zoom = 0.9 } }
-  return view.show(turns, opts)
+  return h.show(turns, vim.tbl_extend("force", { width = 60, wrap = false }, extra or {}))
 end
 
 local TURNS = {
@@ -579,7 +551,7 @@ return {
   end,
   ["modes: the cycle key, and view.mode for the first open"] = function()
     reset()
-    local keys = vim.tbl_extend("force", require("eunoe.config").defaults.keys, { cycle = "<Tab>" })
+    local keys = { cycle = "<Tab>" }
     local win = show(TURNS, { keys = keys, mode = "oneline" })
     h.eq(view.mode(win), "oneline", "opens in view.mode")
     local seen = {}

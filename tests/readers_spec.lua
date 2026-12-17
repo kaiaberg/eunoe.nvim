@@ -3,17 +3,6 @@ local readers = require("eunoe.readers")
 local eunoe = require("eunoe")
 local view = require("eunoe.view")
 
-local function reset_view()
-  vim.cmd("silent! only")
-  vim.cmd("enew!")
-  for buf in pairs(view.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
-  end
-  view.state = {}
-end
-
 --- Run `fn` with a fresh registry and `vim.notify` captured; restore after.
 local function isolated(fn)
   readers._reset()
@@ -24,7 +13,7 @@ local function isolated(fn)
   local ok, err = pcall(fn, notes)
   vim.notify = notify
   readers._reset()
-  reset_view()
+  h.reset()
   if not ok then
     error(err, 0)
   end

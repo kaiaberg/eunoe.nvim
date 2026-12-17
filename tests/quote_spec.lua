@@ -1,16 +1,7 @@
 local h = require("helpers")
 local view = require("eunoe.view")
 
-local function reset()
-  vim.cmd("silent! only")
-  vim.cmd("enew!")
-  for buf in pairs(view.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
-  end
-  view.state = {}
-end
+local reset = h.reset
 
 --- Render and return a selection helper over the rendered lines.
 local function rendered(turns, wrap)
@@ -41,14 +32,7 @@ local function setup(lines, row, turns, wrap)
   local prompt_buf = vim.api.nvim_get_current_buf()
   vim.api.nvim_buf_set_lines(prompt_buf, 0, -1, false, lines)
   vim.api.nvim_win_set_cursor(prompt_win, { row, 0 })
-  local win, buf = view.show(turns, {
-    name = "eunoe://test/quote" .. math.random(1e9),
-    truncate = false,
-    layout = "right",
-    layouts = { right = { wrap = wrap, width = 60 } },
-    focus = true,
-    handlers = { close = view.close, reload = function() end },
-  })
+  local win, buf = h.show(turns, { truncate = false, width = 60, wrap = wrap or false })
   return prompt_win, prompt_buf, win, buf
 end
 
@@ -162,15 +146,7 @@ return {
   end,
   ["keys: false leaves a key unmapped, other keys can be changed"] = function()
     reset()
-    local _, buf = view.show(TURNS, {
-      name = "eunoe://test/keys",
-      truncate = false,
-      layout = "right",
-      layouts = { right = { width = 60 } },
-      focus = true,
-      handlers = { close = view.close, reload = function() end },
-      keys = { close = "Q", quote = false },
-    })
+    local _, buf = h.show(TURNS, { truncate = false, width = 60, keys = { close = "Q", quote = false } })
     local function mapped(mode, lhs)
       return vim.fn.maparg(lhs, mode, false, true).buffer == 1
     end

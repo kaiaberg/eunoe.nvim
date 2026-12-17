@@ -3,18 +3,7 @@
 local h = require("helpers")
 local view = require("eunoe.view")
 
-local function reset()
-  vim.cmd("silent! only")
-  vim.cmd("enew")
-  for buf in pairs(view.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.api.nvim_buf_delete(buf, { force = true })
-    end
-  end
-  view.state = {}
-  view.kept_mode = nil
-  view.layout = nil
-end
+local reset = h.reset
 
 --- Run `fn` with the editor `cols` wide, then restore it.
 local function with_columns(cols, fn)
@@ -55,19 +44,7 @@ local TURNS = {
 }
 
 local function show(extra)
-  return view.show(
-    TURNS,
-    vim.tbl_extend("force", {
-      name = "eunoe://test/" .. tostring(math.random(1e9)),
-      truncate = { lines = 4, open_latest = false },
-      layout = "right",
-      layouts = require("eunoe.config").defaults.view,
-      hints = true,
-      focus = true,
-      handlers = { close = view.close, reload = function() end },
-      keys = require("eunoe.config").defaults.keys,
-    }, extra or {})
-  )
+  return h.show(TURNS, vim.tbl_extend("force", { truncate = { lines = 4, open_latest = false } }, extra or {}))
 end
 
 --- Display width of the widest buffer line in a message (not a heading).
@@ -244,13 +221,7 @@ return {
       h.truthy(text:find("^ o one%-line  p compact  O expanded  gz zoom  %]%] %[%[ turns  > quote  q close"), text)
       h.truthy(text:find("g%? help $"), text)
       view.close()
-      local keys = vim.tbl_extend("force", require("eunoe.config").defaults.keys, {
-        oneline = "<Tab>",
-        reload = false,
-        prev_turn = false,
-        zoom = "%",
-      })
-      win = show({ keys = keys })
+      win = show({ keys = { oneline = "<Tab>", reload = false, prev_turn = false, zoom = "%" } })
       text = hint_text(win)
       h.truthy(text:find("<Tab> one-line", 1, true), text)
       h.truthy(text:find("]] turns", 1, true), text)
@@ -333,13 +304,7 @@ return {
       for i = 1, 15 do
         many[i] = { n = i, prompt = "question " .. i, reply = "answer " .. i }
       end
-      local win = view.show(many, {
-        name = "eunoe://test/" .. tostring(math.random(1e9)),
-        truncate = false,
-        wrap = 80,
-        focus = true,
-        handlers = { close = view.close, reload = function() end },
-      })
+      local win = h.show(many, { truncate = false, layout = "top" })
       local function rows()
         return vim.api.nvim_win_call(win, function()
           return { top = vim.fn.line("w0"), bottom = vim.fn.line("w$"), last = vim.fn.line("$") }
@@ -356,13 +321,7 @@ return {
       view.close()
 
       many[15].reply = table.concat(vim.split(string.rep("line\n", 60), "\n"), "\n")
-      win = view.show(many, {
-        name = "eunoe://test/" .. tostring(math.random(1e9)),
-        truncate = false,
-        wrap = 80,
-        focus = true,
-        handlers = { close = view.close, reload = function() end },
-      })
+      win = h.show(many, { truncate = false, layout = "top" })
       local ends = vim.api.nvim_win_call(win, function()
         return { bottom = vim.fn.line("w$"), last = vim.fn.line("$") }
       end)
@@ -617,17 +576,7 @@ return {
       local old = vim.o.scrolloff
       for _, so in ipairs({ 0, 5, 999 }) do
         vim.o.scrolloff = so
-        local win = view.show(
-          turns,
-          vim.tbl_extend("force", {
-            name = "eunoe://test/scrolloff" .. so,
-            truncate = false,
-            layout = "top",
-            layouts = { right = {}, top = { height = 20, wrap = false, zoom = 0.9 } },
-            focus = true,
-            handlers = { close = view.close, reload = function() end },
-          }, {})
-        )
+        local win = h.show(turns, { truncate = false, layout = "top", height = 20 })
         local ends = vim.api.nvim_win_call(win, function()
           return { bottom = vim.fn.line("w$"), last = vim.fn.line("$") }
         end)
