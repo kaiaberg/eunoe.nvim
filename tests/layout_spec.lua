@@ -127,7 +127,7 @@ return {
       local win, buf = show({ mode = "compact" })
       local st = state.bufs[buf]
       -- The first reply is truncated; open it and put the cursor in it.
-      local fold = st.rendered.messages[2].fold
+      local fold = st.rendered.messages[2].folds[1].first
       vim.cmd(fold .. "foldopen")
       vim.api.nvim_win_set_cursor(win, { fold + 1, 12 })
       vim.cmd("normal! zz")
@@ -147,8 +147,8 @@ return {
       settle()
       h.eq({ source_pos() }, before, "same source position")
       local messages = state.bufs[buf].rendered.messages
-      h.eq(vim.fn.foldclosed(messages[2].fold), -1, "the opened fold is still open")
-      h.truthy(vim.fn.foldclosed(messages[1].fold) ~= -1, "the others stay closed")
+      h.eq(vim.fn.foldclosed(messages[2].folds[1].first), -1, "the opened fold is still open")
+      h.truthy(vim.fn.foldclosed(messages[1].folds[1].first) ~= -1, "the others stay closed")
     end)
   end,
   ["zoom: wider, prose still at wrap, boxes fit the code; back to the width before"] = function()

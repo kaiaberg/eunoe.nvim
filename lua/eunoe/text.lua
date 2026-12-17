@@ -46,7 +46,8 @@ local function code_blocks(lines)
 end
 
 --- A message's text as one line: whitespace collapsed, code fences and
---- leading Markdown markers (`#`, `>`) left out.
+--- leading Markdown markers (`#`, `>`) left out, and the URLs of links to
+--- artifacts, which would leave no room for the text after them.
 ---@param lines string[]
 ---@return string
 function M.flatten(lines)
@@ -55,6 +56,7 @@ function M.flatten(lines)
   for i, line in ipairs(lines) do
     if not fence[i] then
       local t = vim.trim(line):gsub("^#+%s+", ""):gsub("^>[>%s]*", "")
+      t = t:gsub("^(%[Artifact: .*%])%(https://%S+%)$", "%1")
       if t ~= "" then
         parts[#parts + 1] = t
       end

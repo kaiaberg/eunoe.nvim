@@ -2,7 +2,8 @@
 # turn a real session into a test fixture:
 #   jq -c -f scripts/scrub-transcript.jq <id>.jsonl > tests/fixtures/claude/<name>.jsonl
 # Drops cwd, git branch, attachments, API requests, tool input and output,
-# and thinking. Prompt and reply text is kept: check it by hand before
+# and thinking. Links to artifacts go too (they're private); the tests
+# build those records themselves. Prompt and reply text is kept: check it by hand before
 # committing, and use sessions with harmless content only.
 def block:
   if .type == "text" then {type, text}

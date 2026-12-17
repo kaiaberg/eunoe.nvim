@@ -30,6 +30,14 @@ M.color = "#D97757"
 ---@field duration_ms integer? How long the turn took (Claude Code's `turn_duration`).
 ---@field prompt_record table? The prompt's record as the agent wrote it, for paths in headings.
 ---@field reply_record table? The reply's last record.
+---@field artifacts eunoe.Artifact[]? Pages the agent published in the reply, in order; nil without any.
+
+---@class eunoe.Artifact
+---@field title string
+---@field url string
+---@field version integer? Its version number, counted from 1.
+---@field path string? The local file it was published from.
+---@field at integer? How many bytes of `reply` come before it; nil puts it at the end.
 
 ---@class eunoe.ParseStats
 ---@field records integer Lines that decoded to a JSON object.
@@ -162,15 +170,64 @@ local function assistant_text(rec)
   return #parts > 0 and table.concat(parts, "\n\n") or nil
 end
 
+--- The tool call a user record answers, or nil. Claude Code writes one
+--- record per result.
+---@return table? block
+local function tool_result(rec)
+  local content = rec.message and rec.message.content
+  for _, block in ipairs(type(content) == "table" and content or {}) do
+    if type(block) == "table" and block.type == "tool_result" and type(block.tool_use_id) == "string" then
+      return block
+    end
+  end
+end
+
+--- The artifact an `Artifact` call published, from the record of its
+--- result; nil when it failed or did something else (the tool also lists
+--- templates, for one). The data is in `toolUseResult`, but some records
+--- have only the text for the agent: "Published <path> at <url> (Version 2, …".
+---@param rec table?
+---@param titles table<string, string> Titles by URL, for results without one.
+---@return eunoe.Artifact?
+local function published(rec, titles)
+  local block = rec and tool_result(rec)
+  if not block or block.is_error then
+    return nil
+  end
+  local data = type(rec.toolUseResult) == "table" and rec.toolUseResult or {}
+  local url, path, version, title = data.url, data.path, data.seq, data.title
+  if not (type(url) == "string" and data.version) then
+    path, url, version = (user_text(block.content) or ""):match("^Published (.-) at (https://%S+) %(Version (%d+)")
+    title = nil
+  end
+  if type(url) ~= "string" or not url:find("^https://[^%s()<>]+$") then
+    return nil
+  end
+  path = type(path) == "string" and path or nil
+  title = type(title) == "string" and title or titles[url] or (path and vim.fs.basename(path)) or url
+  return { title = title, url = url, version = tonumber(version), path = path }
+end
+
+--- What the records of one message share: Claude Code writes a record per
+--- block (a text, a tool call).
+---@return string?
+local function message_key(rec)
+  return rec.message and rec.message.id or rec.uuid
+end
+
 --- Decode the records and walk the active branch back from the newest
 --- user or assistant record, following `parentUuid` and, at a `/compact`
 --- boundary, `logicalParentUuid`. Rewound branches are left out.
 ---@return table[] chain Records from the oldest to the newest.
 ---@return eunoe.ParseStats
 ---@return table<string, integer> durations Turn durations (ms) by the uuid of the turn's last user or assistant record.
+---@return table<string, string[]> calls Ids of the `Artifact` calls by message, see `message_key()`.
+---@return table<string, table> results The records of tool results by the call's id. Like `calls`, not only the chain's: parallel calls are branches, and the chain follows one of them.
+---@return table<string, string> titles Titles of artifacts by URL.
 local function active_chain(lines)
   local stats = { records = 0, invalid = 0, unknown = {} }
   local by_uuid, leaf, timed = {}, nil, {}
+  local calls, results, titles = {}, {}, {}
   for _, line in ipairs(lines) do
     if line:find("%S") then
       local ok, rec = pcall(vim.json.decode, line, DECODE_OPTS)
@@ -188,6 +245,27 @@ local function active_chain(lines)
         end
         if t == "system" and rec.subtype == "turn_duration" and type(rec.durationMs) == "number" then
           timed[#timed + 1] = rec
+        end
+        if t == "assistant" and not rec.isSidechain then
+          local content, key = rec.message and rec.message.content, message_key(rec)
+          for _, block in ipairs(type(content) == "table" and content or {}) do
+            if
+              type(block) == "table"
+              and block.type == "tool_use"
+              and block.name == "Artifact"
+              and block.id
+              and key
+            then
+              calls[key] = calls[key] or {}
+              table.insert(calls[key], block.id)
+            end
+          end
+        end
+        local result = t == "user" and tool_result(rec)
+        if result then
+          results[result.tool_use_id] = rec
+        elseif t == "frame-link" and type(rec.frameUrl) == "string" and type(rec.title) == "string" then
+          titles[rec.frameUrl] = rec.title
         end
       else
         stats.invalid = stats.invalid + 1
@@ -222,7 +300,7 @@ local function active_chain(lines)
       durations[at.uuid] = d.durationMs
     end
   end
-  return chain, stats, durations
+  return chain, stats, durations, calls, results, titles
 end
 
 --- Parse a transcript into turns.
@@ -231,7 +309,7 @@ end
 ---@return eunoe.ParseStats stats
 function M.parse(input)
   local lines = type(input) == "string" and vim.split(input, "\n", { plain = true }) or input
-  local chain, stats, durations = active_chain(lines)
+  local chain, stats, durations, calls, results, titles = active_chain(lines)
 
   local turns, cur = {}, nil
   local function start(kind, text, rec)
@@ -241,8 +319,27 @@ function M.parse(input)
       command = kind == "command" or nil,
       prompt_record = kind and rec or nil,
       parts = {},
+      artifacts = {},
     }
     turns[#turns + 1] = cur
+  end
+  -- The artifacts an assistant record's message published. One published
+  -- again in the same turn shows once, where its last version is; that also
+  -- moves a message's artifacts after its text, as its records come by.
+  local function add_artifacts(rec)
+    for _, id in ipairs(calls[message_key(rec)] or {}) do
+      local artifact = published(results[id], titles)
+      if artifact then
+        if not cur then
+          start(nil, nil, rec)
+        end
+        cur.artifacts = vim.tbl_filter(function(a)
+          return a.url ~= artifact.url
+        end, cur.artifacts)
+        artifact.at = #table.concat(cur.parts, "\n\n")
+        table.insert(cur.artifacts, artifact)
+      end
+    end
   end
   for _, rec in ipairs(chain) do
     if rec.type == "user" then
@@ -264,6 +361,7 @@ function M.parse(input)
           cur.parts[#cur.parts + 1] = text
         end
       end
+      add_artifacts(rec)
     end
     if cur and durations[rec.uuid] then
       cur.duration_ms = durations[rec.uuid]
@@ -275,7 +373,8 @@ function M.parse(input)
   local out = {}
   for _, t in ipairs(turns) do
     local reply = #t.parts > 0 and table.concat(t.parts, "\n\n") or nil
-    if not (t.command and not reply) then
+    local artifacts = #t.artifacts > 0 and t.artifacts or nil
+    if not (t.command and not reply and not artifacts) then
       out[#out + 1] = {
         n = #out + 1,
         prompt = t.prompt,
@@ -287,6 +386,7 @@ function M.parse(input)
         duration_ms = t.duration_ms,
         prompt_record = t.prompt_record,
         reply_record = t.reply_record,
+        artifacts = artifacts,
       }
     end
   end

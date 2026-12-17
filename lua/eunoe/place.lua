@@ -106,7 +106,10 @@ function M.save(win, st)
     for i, m in ipairs(st.rendered.messages) do
       -- -1: open. Inside a closed message fold it can't be told; it stays
       -- as the mode makes it.
-      open[i] = m.fold and vim.fn.foldclosed(m.fold) == -1
+      open[i] = {}
+      for _, f in ipairs(m.folds) do
+        open[i][f.links] = vim.fn.foldclosed(f.first) == -1
+      end
     end
     return {
       cursor = anchor(st.rendered, view.lnum, view.col),
@@ -122,8 +125,10 @@ end
 function M.restore(win, st, saved)
   vim.api.nvim_win_call(win, function()
     for i, m in ipairs(st.rendered.messages) do
-      if m.fold and saved.open[i] then
-        vim.cmd(("silent! %dfoldopen"):format(m.fold))
+      for _, f in ipairs(m.folds) do
+        if saved.open[i][f.links] then
+          vim.cmd(("silent! %dfoldopen"):format(f.first))
+        end
       end
     end
     local lnum, col = resolve(st.rendered, saved.cursor)

@@ -175,6 +175,105 @@ return {
     h.eq(turns[1].prompt_record.gitBranch, "u1", "the prompt, not the tool result")
     h.eq(turns[1].reply_record.message.model, "a2", "the reply's last record")
   end,
+  ["artifacts: the last version per turn, where it was published; failures and other actions left out"] = function()
+    local URL = "https://claude.ai/artifact/"
+    local records, parent = {}, nil
+    local function add(rec, off_chain)
+      rec.uuid, rec.parentUuid = "r" .. #records + 1, parent
+      records[#records + 1] = vim.json.encode(rec)
+      if not off_chain then
+        parent = rec.uuid
+      end
+    end
+    local function prompt(text)
+      add({ type = "user", message = { content = text } })
+    end
+    local function say(text)
+      add({ type = "assistant", message = { content = { { type = "text", text = text } } } })
+    end
+    local function call(id, name)
+      local block = { type = "tool_use", id = id, name = name or "Artifact" }
+      add({ type = "assistant", message = { content = { block } } })
+    end
+    local function result(id, text, data, o)
+      o = o or {}
+      local block = { type = "tool_result", tool_use_id = id, content = text, is_error = o.error }
+      add({ type = "user", message = { content = { block } }, toolUseResult = data }, o.off_chain)
+    end
+    local function page(key, seq)
+      return { url = URL .. key, title = "Page " .. key, seq = seq, version = "17-ab", path = "/tmp/" .. key .. ".html" }
+    end
+
+    prompt("Make a page")
+    say("On it.")
+    call("c0")
+    result("c0", "Quickstart. Types: " .. URL .. "template", { quickstart = {} })
+    call("c1")
+    result("c1", "Published", page("a", 1))
+    say("Fixing a typo.")
+    call("c2")
+    result("c2", "Published", page("a", 2))
+    call("c3")
+    result("c3", "Published /tmp/x.html at " .. URL .. "x (Version 1, version id 1-a)", "Error: no", { error = true })
+    say("Done.")
+
+    -- Results without data; of the parallel calls, one result is off the chain.
+    prompt("Two more")
+    call("c4")
+    call("c5")
+    result(
+      "c4",
+      "Published /my files/b.html at " .. URL .. "b (Version 3, version id 1-a)\n\nStored",
+      nil,
+      { off_chain = true }
+    )
+    result("c5", { { type = "text", text = "Published /tmp/c.html at " .. URL .. "c (Version 1, version id 1-a)" } })
+    add({ type = "frame-link", frameUrl = URL .. "c", title = "Page c" }, true)
+
+    prompt("Another tool")
+    call("c6", "Bash")
+    result("c6", "Published /tmp/d.html at " .. URL .. "d (Version 1, version id 1-a)")
+    say("No page.")
+
+    local turns = claude.parse(records)
+    h.eq(pairs_of(turns), {
+      { "Make a page", "On it.\n\nFixing a typo.\n\nDone." },
+      { "Two more" },
+      { "Another tool", "No page." },
+    })
+    h.eq(turns[1].artifacts, {
+      { title = "Page a", url = URL .. "a", version = 2, path = "/tmp/a.html", at = #"On it.\n\nFixing a typo." },
+    })
+    h.eq(turns[2].artifacts, {
+      { title = "b.html", url = URL .. "b", version = 3, path = "/my files/b.html", at = 0 },
+      { title = "Page c", url = URL .. "c", version = 1, path = "/tmp/c.html", at = 0 },
+    })
+    h.eq(turns[3].artifacts, nil)
+  end,
+  ["artifacts: a parallel call off the chain, behind its message's text"] = function()
+    local function assistant(uuid, parent, block)
+      return { type = "assistant", uuid = uuid, parentUuid = parent, message = { id = "m1", content = { block } } }
+    end
+    local function result(uuid, parent, id, key)
+      local text = ("Published /tmp/%s.html at https://x.test/%s (Version 1, version id 1-a)"):format(key, key)
+      local block = { type = "tool_result", tool_use_id = id, content = text }
+      return { type = "user", uuid = uuid, parentUuid = parent, message = { content = { block } } }
+    end
+    -- The next message continues from the first call's result.
+    local turns = claude.parse(vim.tbl_map(vim.json.encode, {
+      { type = "user", uuid = "u1", message = { content = "Go" } },
+      assistant("a1", "u1", { type = "text", text = "Two pages." }),
+      assistant("a2", "a1", { type = "tool_use", id = "c1", name = "Artifact" }),
+      assistant("a3", "a2", { type = "tool_use", id = "c2", name = "Artifact" }),
+      result("r2", "a3", "c2", "b"),
+      result("r1", "a2", "c1", "a"),
+      { type = "assistant", uuid = "a4", parentUuid = "r1", message = { id = "m2", content = "Done." } },
+    }))
+    local got = vim.tbl_map(function(a)
+      return { a.title, a.at }
+    end, turns[1].artifacts)
+    h.eq(got, { { "a.html", #"Two pages." }, { "b.html", #"Two pages." } })
+  end,
   ["turns: without a reply or a duration the fields are nil"] = function()
     local turns = claude.parse({
       vim.json.encode({ type = "user", uuid = "u1", message = { role = "user", content = "Hi" } }),

@@ -143,8 +143,11 @@ function M.foldtext()
   if m and m.line == vim.v.foldstart then
     local width = vim.api.nvim_win_get_width(0)
     return M.message_line(st, m, st.wrap and math.min(width, st.wrap) or width)
-  elseif m and m.fold == vim.v.foldstart then
-    return { { ("… %s more lines (za to expand)"):format(format.count(m.last - m.fold + 1)), "EunoeTruncated" } }
+  end
+  for _, f in ipairs(m and m.folds or {}) do
+    if f.first == vim.v.foldstart then
+      return { { ("… %s more lines (za to expand)"):format(format.count(f.last - f.first + 1)), "EunoeTruncated" } }
+    end
   end
   return vim.fn.foldtext()
 end

@@ -191,6 +191,17 @@ fold in compact mode too. Code blocks and tables stay as they are, list items
 indent their continuation lines, and quotes repeat `>`. Yanking with |y|
 copies these line breaks; quoting (|eunoe-quote|) does not.
 
+                                                             *eunoe-artifacts*
+Artifacts ~
+
+When Claude publishes an artifact, a web page on claude.ai, the reply shows
+a link to it, where it was published: >markdown
+  [Artifact: Trip plan · v3](https://claude.ai/artifact/…)
+<
+|gx| opens it in your browser. An artifact published several times in one
+turn shows once, with its last version. In compact mode the link stays
+visible when the text around it is folded.
+
                                                                *eunoe-oneline*
                                                                  *eunoe-modes*
 Modes ~
@@ -561,6 +572,10 @@ eunoe.turns({opts}, {cb})
     and, when known, `reply_time` (when the reply finished), `duration_ms`,
     and `prompt_record` and `reply_record`, the JSON records of the prompt
     and of the reply's last part, as the agent wrote them.
+    `artifacts` lists the pages published in the reply, if any, each with
+    `title`, `url` and, when known, `version` (a number), `path` (the local
+    file) and `at` (how many bytes of `reply` come before it). `reply`
+    itself doesn't contain the links.
     `session` has `id`, `pid`, `reader`, `transcript` and `via`
     (`"parent"` or `"cwd"`, see |eunoe-session|). If no session is found,
     eunoe reports it and {cb} isn't called.
@@ -765,7 +780,7 @@ In heirline, update the component on the event: >lua
 - No live updates. In the `Ctrl+G` editor the agent waits for the prompt
   anyway; next to a running agent, press `R`.
 - Prompts and replies only. Tool calls, their output and thinking aren't
-  shown.
+  shown, except for links to artifacts (|eunoe-artifacts|).
 - Subagent conversations are left out. After `/compact`, the earlier turns
   are still shown, as the transcript keeps them.
 - Windows is untested.

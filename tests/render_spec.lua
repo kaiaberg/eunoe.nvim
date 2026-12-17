@@ -54,6 +54,49 @@ return {
     })
     h.eq(render.render({}, { truncate = false }).lines, { "_No conversation yet._" })
   end,
+  ["render: artifacts are links where they were published"] = function()
+    local turns = {
+      {
+        n = 1,
+        prompt = "Go",
+        reply = "Before.\n\nAfter.",
+        artifacts = {
+          { title = "A [draft]\npage", url = "https://x.test/a", version = 2, at = 7 },
+          { title = "B", url = "https://x.test/b" },
+        },
+      },
+      { n = 2, prompt = "Again", artifacts = { { title = "C", url = "https://x.test/c", at = 0 } } },
+    }
+    local r = render.render(turns, { truncate = false })
+    h.eq(r.messages[2].source, {
+      "Before.",
+      "",
+      "[Artifact: A \\[draft\\] page · v2](https://x.test/a)",
+      "",
+      "After.",
+      "",
+      "[Artifact: B](https://x.test/b)",
+    })
+    h.eq(r.messages[4].source, { "[Artifact: C](https://x.test/c)" }, "no reply text")
+  end,
+  ["render: links to artifacts stay out of the folds"] = function()
+    local before, after = table.concat(h.long(6, "a"), "\n"), table.concat(h.long(3, "b"), "\n")
+    local a = { title = "A", url = "https://x.test/a", at = #before }
+    local b = { title = "B", url = "https://x.test/b", at = #before }
+    local function folds(reply, artifacts, wrap)
+      local turns = { { n = 1, reply = reply, artifacts = artifacts } }
+      return render.render(turns, { truncate = { lines = 4 }, wrap = wrap }).messages[1].folds
+    end
+    -- Line 1 is the heading, 2 to 7 the first text, 9 and 11 the links.
+    h.eq(folds(before .. "\n\n" .. after, { a, b }), {
+      { first = 6, last = 8, links = 0 },
+      { first = 12, last = 15, links = 2 },
+    })
+    h.eq(folds(before, { a }), { { first = 6, last = 8, links = 0 } }, "nothing after the link")
+    h.eq(folds("1\n2\n3\n4", { { title = "A", url = "https://x.test/a" } }), {}, "only the link is cut")
+    local long = { title = "A title too long for it", url = "https://x.test/a", at = 0 }
+    h.eq(folds(after, { long }, 45), { { first = 6, last = 7, links = 1 } }, "a link on two lines")
+  end,
   ["render: folds of long messages"] = function()
     local r = render.render(TURNS, { truncate = { lines = 4 } })
     -- The one-line prompt isn't folded; the two long replies and the

@@ -67,5 +67,6 @@ return {
   ["fences: inline code at the start of a line isn't one"] = function()
     h.eq(text.wrap({ "```x``` is code", "one two three four" }, 10), { "```x``` is", "code", "one two", "three four" })
     h.eq(text.flatten({ "```x``` is code", "more" }), "```x``` is code more")
+    h.eq(text.flatten({ "[Artifact: A · v2](https://x.test/a)", "", "Done." }), "[Artifact: A · v2] Done.")
   end,
 }

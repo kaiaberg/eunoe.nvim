@@ -29,6 +29,7 @@ nothing anywhere and never changes the transcript.
 - [Usage](#usage)
 - [Which session it shows](#which-session-it-shows)
 - [Long prompts and replies](#long-prompts-and-replies)
+- [Artifacts](#artifacts)
 - [Modes: one line per message, everything open](#modes-one-line-per-message-everything-open)
 - [Quoting into the prompt](#quoting-into-the-prompt)
 - [Commands](#commands)
@@ -196,6 +197,19 @@ quoting doesn't.
 Both are [configurable](#configuration): `truncate = false` turns
 truncation off, and `view = { right = { wrap = false } }` turns the
 column's wrapping off.
+
+## Artifacts
+
+When Claude publishes an artifact, a web page on claude.ai, eunoe shows a
+link to it in the reply, where it was published:
+
+```markdown
+[Artifact: Trip plan · v3](https://claude.ai/artifact/…)
+```
+
+`gx` (a Neovim default) opens it in your browser. An artifact published
+several times in one turn shows once, with its last version. In compact
+mode the link stays visible when the text around it is folded.
 
 ## Modes: one line per message, everything open
 
@@ -491,8 +505,9 @@ eunoe.layout("right")     -- switch the layout; eunoe.layout() returns it
 
 -- The current session's turns, oldest first, for pickers and other
 -- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" },
--- and when known reply_time, duration_ms, and prompt_record and
--- reply_record: the JSON records as the agent wrote them.
+-- and when known reply_time, duration_ms, artifacts ({ title, url,
+-- version, path, at } each), and prompt_record and reply_record: the
+-- JSON records as the agent wrote them.
 eunoe.turns({ n = 5 }, function(turns, session)
   -- session: { id, pid, reader, transcript, … }
 end)
@@ -596,6 +611,7 @@ require("eunoe").register_reader("myagent", {
   read = function(transcript, cb)
     -- Optional per turn, for the headings: time and reply_time (ISO, UTC),
     -- duration_ms, and prompt_record and reply_record (tables) for paths.
+    -- artifacts ({ { title = "…", url = "…" } }) shows links in the reply.
     cb({ { n = 1, prompt = "…", reply = "…" } })
   end,
   -- Optional: label = "My Agent" (for messages), speaker = "Mine" (name
@@ -614,7 +630,7 @@ Registering a reader under the name `claude` replaces the built-in one;
 - **No live updates.** In the `Ctrl+G` editor the agent waits for your
   prompt anyway; next to a running agent, press `R`.
 - **Prompts and replies only.** Tool calls, their output and thinking
-  aren't shown.
+  aren't shown, except for links to [artifacts](#artifacts).
 - **Subagents and compaction:** subagent conversations are left out.
   After `/compact` eunoe still shows the earlier turns, as the transcript
   keeps them.

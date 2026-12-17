@@ -13,11 +13,16 @@ local M = {}
 ---@field first integer First line of its text.
 ---@field last integer Last line of its text.
 ---@field stop integer The blank line after it; its fold in one-line mode is `line` to `stop`.
----@field fold integer? First line of its cut text, folded up to `last`.
+---@field folds eunoe.Fold[] The folds of its cut text. Links to artifacts stay out of them, so there can be several.
 ---@field source string[] Its original lines.
 ---@field values table<string, string?> The values of its heading's template.
 ---@field icons { col: integer, text: string }[] The speaker's icon as virtual text, with its space: 0-based byte column and text.
 ---@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
+
+---@class eunoe.Fold
+---@field first integer
+---@field last integer
+---@field links integer How many of the message's links come before it: the same fold at any width.
 
 ---@class eunoe.Rendered
 ---@field lines string[]
@@ -70,6 +75,77 @@ local function merges(first)
     or (first:match("^ ? ? ?(%d+)[.)]%s") or "1") ~= "1"
 end
 
+--- An artifact as a Markdown link, on one line.
+---@param a eunoe.Artifact
+---@return string
+local function artifact_link(a)
+  local title = vim.trim((a.title:gsub("%s+", " "))):gsub("[%[%]\\]", "\\%0")
+  return ("[Artifact: %s%s](%s)"):format(title, a.version and (" · v%d"):format(a.version) or "", a.url)
+end
+
+--- A reply with links to its artifacts, each a paragraph where the agent
+--- published it.
+---@param reply string?
+---@param artifacts eunoe.Artifact[]
+---@return string
+---@return table<integer, boolean> links The lines that are links.
+local function with_artifacts(reply, artifacts)
+  reply = reply or ""
+  local lines, links, from = {}, {}, 1
+  local function add(part)
+    if #lines > 0 then
+      lines[#lines + 1] = ""
+    end
+    vim.list_extend(lines, vim.split(part, "\n", { plain = true }))
+  end
+  local function add_text(to)
+    local part = reply:sub(from, to):gsub("^\n+", "")
+    if part ~= "" then
+      add(part)
+    end
+    from = math.max(from, to + 1)
+  end
+  for _, a in ipairs(artifacts) do
+    add_text(a.at or #reply)
+    add(artifact_link(a))
+    links[#lines] = true
+  end
+  add_text(#reply)
+  return table.concat(lines, "\n"), links
+end
+
+--- The folds of a message's cut text: from line `from` of its body to the
+--- end, without the links to artifacts. Blank lines alone aren't folded.
+---@param body string[]
+---@param info { src: integer }[] The source line of each body line.
+---@param links table<integer, boolean> The source lines that are links.
+---@param from integer
+---@param offset integer Lines of the buffer before the body.
+---@return eunoe.Fold[]
+local function cut_folds(body, info, links, from, offset)
+  local folds, count, first, text_seen = {}, 0, nil, false
+  local function close(last)
+    if text_seen then
+      folds[#folds + 1] = { first = offset + first, last = offset + last, links = count }
+    end
+    first, text_seen = nil, false
+  end
+  for i, line in ipairs(body) do
+    if links[info[i].src] then
+      close(i - 1)
+      -- A wrapped link is several lines.
+      if i == 1 or info[i - 1].src ~= info[i].src then
+        count = count + 1
+      end
+    elseif i >= from then
+      first = first or i
+      text_seen = text_seen or line:find("%S") ~= nil
+    end
+  end
+  close(#body)
+  return folds
+end
+
 --- Render turns into lines and messages.
 ---@param turns eunoe.Turn[]
 ---@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, heading: eunoe.HeadingOpts?, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker }? }
@@ -98,7 +174,7 @@ function M.render(turns, opts)
   local function add(l)
     lines[#lines + 1] = l
   end
-  local function message(turn, role, body_text)
+  local function message(turn, role, body_text, links)
     local values = heading_values(turn, role, speakers[role], total)
     local chunks, widths = tpl.render(formats[role], values)
     for src, w in pairs(widths) do
@@ -128,7 +204,7 @@ function M.render(turns, opts)
       out.info[#lines] = info[i]
     end
     local keep = limit and text.cut(body, limit)
-    m.fold = keep and m.first + keep or nil
+    m.folds = keep and cut_folds(body, info, links or {}, keep + 1, m.first - 1) or {}
     add("")
     m.stop = #lines
   end
@@ -145,11 +221,15 @@ function M.render(turns, opts)
     if turn.prompt then
       message(turn, "prompt", turn.prompt)
     end
-    local reply = turn.reply or "_(no reply)_"
+    local reply, links = turn.reply, nil
+    if turn.artifacts and #turn.artifacts > 0 then
+      reply, links = with_artifacts(reply, turn.artifacts)
+    end
+    reply = reply or "_(no reply)_"
     if turn.interrupted then
       reply = reply .. "\n\n_(interrupted)_"
     end
-    message(turn, "reply", reply)
+    message(turn, "reply", reply, links)
   end
   -- Padding the numbers can make another heading the widest, so measure the
   -- padded headings, once all field widths are known.

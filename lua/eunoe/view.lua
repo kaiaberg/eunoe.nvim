@@ -27,9 +27,11 @@ end
 local function set_level(win, st)
   vim.wo[win].foldlevel = LEVEL[st.mode]
   local latest = st.rendered.messages[#st.rendered.messages]
-  if st.mode == "compact" and latest and latest.fold then
+  if st.mode == "compact" and latest then
     vim.api.nvim_win_call(win, function()
-      vim.cmd(("silent! %dfoldopen"):format(latest.fold))
+      for _, f in ipairs(latest.folds) do
+        vim.cmd(("silent! %dfoldopen"):format(f.first))
+      end
     end)
   end
 end
@@ -37,11 +39,11 @@ end
 local function apply_folds(win, st)
   vim.api.nvim_win_call(win, function()
     vim.cmd("silent! normal! zE")
-    -- The cut text's fold first: an Ex range inside a closed fold would
-    -- grow to the whole fold. The message's fold then wraps around it.
+    -- The cut text's folds first: an Ex range inside a closed fold would
+    -- grow to the whole fold. The message's fold then wraps around them.
     for _, m in ipairs(st.rendered.messages) do
-      if m.fold then
-        vim.cmd(("%d,%dfold"):format(m.fold, m.last))
+      for _, f in ipairs(m.folds) do
+        vim.cmd(("%d,%dfold"):format(f.first, f.last))
       end
       vim.cmd(("%d,%dfold"):format(m.line, m.stop))
     end

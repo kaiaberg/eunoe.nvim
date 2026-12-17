@@ -69,8 +69,8 @@ end
 function M.folds(rendered)
   local out = {}
   for _, m in ipairs(rendered.messages) do
-    if m.fold then
-      out[#out + 1] = { m.fold, m.last }
+    for _, f in ipairs(m.folds) do
+      out[#out + 1] = { f.first, f.last }
     end
   end
   return out
