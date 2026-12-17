@@ -17,8 +17,32 @@ function M.width(text)
   return w
 end
 
-local function is_fence(line)
-  return line:match("^%s*```") or line:match("^%s*~~~")
+--- The fenced code blocks in `lines`. A block ends at a fence of the same
+--- character, at least as long and with nothing after it, so a block can show
+--- other fences; without one it runs to the end.
+---@param lines string[]
+---@return table<integer, integer> block Line → first line of its block, the fences included.
+---@return table<integer, boolean> fence The lines that are fences.
+local function code_blocks(lines)
+  local block, fence = {}, {}
+  local start, open -- the open block's first line and its fence
+  for i, line in ipairs(lines) do
+    local mark, rest = line:match("^%s*(```+)(.*)$")
+    if not mark then
+      mark, rest = line:match("^%s*(~~~+)(.*)$")
+    end
+    block[i] = start
+    if start then
+      if mark and mark:sub(1, #open) == open and not rest:find("%S") then
+        fence[i], start = true, nil
+      end
+    elseif mark and not (mark:sub(1, 1) == "`" and rest:find("`", 1, true)) then
+      -- Backticks after the fence make it inline code.
+      start, open = i, mark
+      block[i], fence[i] = i, true
+    end
+  end
+  return block, fence
 end
 
 --- A message's text as one line: whitespace collapsed, code fences and
@@ -27,8 +51,9 @@ end
 ---@return string
 function M.flatten(lines)
   local parts = {}
-  for _, line in ipairs(lines) do
-    if not is_fence(line) then
+  local _, fence = code_blocks(lines)
+  for i, line in ipairs(lines) do
+    if not fence[i] then
       local t = vim.trim(line):gsub("^#+%s+", ""):gsub("^>[>%s]*", "")
       if t ~= "" then
         parts[#parts + 1] = t
@@ -68,17 +93,12 @@ function M.cut(lines, limit)
     return nil
   end
   local keep = limit
-  local in_fence, fence_start = false, nil
-  for i = 1, limit do
-    if is_fence(lines[i]) then
-      in_fence = not in_fence
-      fence_start = in_fence and i or nil
-    end
-  end
-  if in_fence then
-    for j = 1, fence_start - 1 do
+  local block = code_blocks(lines)
+  local start = block[limit]
+  if start and block[limit + 1] == start then
+    for j = 1, start - 1 do
       if lines[j]:find("%S") then
-        keep = fence_start - 1
+        keep = start - 1
         break
       end
     end
@@ -154,16 +174,14 @@ end
 ---@return string[] lines
 ---@return { src: integer, skip: integer, delta: integer }[] info Per output line: its source line and offsets.
 function M.wrap(lines, width)
-  local out, info, in_fence = {}, {}, false
+  local out, info = {}, {}
+  local block = code_blocks(lines)
   local function keep(i, line)
     out[#out + 1] = line
     info[#info + 1] = { src = i, skip = 0, delta = 0 }
   end
   for i, line in ipairs(lines) do
-    if is_fence(line) then
-      in_fence = not in_fence
-      keep(i, line)
-    elseif not width or in_fence or line:match("^%s*|") then
+    if not width or block[i] or line:match("^%s*|") then
       keep(i, line)
     else
       for _, p in ipairs(wrap_line(line, width)) do

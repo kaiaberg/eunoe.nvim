@@ -48,4 +48,24 @@ return {
       "Plan quoted text x = 1 - item"
     )
   end,
+  ["fences: a block ends at a fence of its own kind, at least as long"] = function()
+    local prose = "one two three four"
+    for _, block in ipairs({
+      { "````markdown", "```lua", prose, "```", prose, "````" },
+      { "~~~", "```", prose, "~~~" },
+      { "```", "~~~", prose, "```" },
+      { "```", "```lua", prose, "````" },
+      { "  ```", prose, "  ```  " },
+    }) do
+      local lines = vim.list_extend(vim.deepcopy(block), { prose })
+      local want = vim.list_extend(vim.deepcopy(block), { "one two", "three four" })
+      h.eq(text.wrap(lines, 10), want, "only the text after the block wraps")
+      h.eq(text.cut(vim.list_extend({ "intro" }, lines), #block), 1, "the cut moves before the block")
+    end
+    h.eq(text.wrap({ "```", prose }, 10), { "```", prose }, "an unclosed block runs to the end")
+  end,
+  ["fences: inline code at the start of a line isn't one"] = function()
+    h.eq(text.wrap({ "```x``` is code", "one two three four" }, 10), { "```x``` is", "code", "one two", "three four" })
+    h.eq(text.flatten({ "```x``` is code", "more" }), "```x``` is code more")
+  end,
 }
