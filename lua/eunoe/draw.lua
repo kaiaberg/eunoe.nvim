@@ -10,46 +10,43 @@ local M = {}
 
 --- Color the headings' speaker parts (`{icon}`, `{name}` and `**bold**`
 --- spans, see `eunoe.heading`) and keep Markdown out of the rest of the
---- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons. In box
---- style, also the top border's fill after the heading and the bottom border
---- over the blank line after each message; the left side is in
---- 'statuscolumn' (`M.statuscolumn()`).
+--- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons, the top
+--- border's fill after the heading and the bottom border over the blank line
+--- after each message; the left side is in 'statuscolumn'
+--- (`M.statuscolumn()`).
 ---@param st eunoe.State
 function M.decorate(st)
   local buf, rendered, width = st.buf, st.rendered, st.box_width
   local ns = require("eunoe.highlight").ns
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local box = st.config.view.style ~= "bar"
   for _, m in ipairs(rendered.messages) do
     local sp = st.speakers[m.role]
     local row = m.line - 1
-    if box then
-      -- ╭─ 38 · You ──────── (╭─ is in the statuscolumn)
-      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
-        virt_text = { { " ", sp.hl } },
-        virt_text_pos = "inline",
-        priority = 199,
-      })
-      -- `eol` text starts one column after the line: that's the space.
-      local used = 1 + text.width(rendered.lines[m.line])
-      for _, icon in ipairs(m.icons) do
-        used = used + text.width(icon.text)
-      end
-      local fill = math.max(1, width - used - 1)
-      vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
-        virt_text = { { string.rep("─", fill), sp.hl } },
-        virt_text_pos = "eol",
-        priority = 200,
-      })
-      -- ╰──────  over the blank line after each message, the last one
-      -- included, so the border is always a buffer row: `G` and the window
-      -- bottom show it.
-      vim.api.nvim_buf_set_extmark(buf, ns, m.stop - 1, 0, {
-        virt_text = { { string.rep("─", width), sp.hl } },
-        virt_text_pos = "overlay",
-        priority = 200,
-      })
+    -- ╭─ 38 · You ──────── (╭─ is in the statuscolumn)
+    vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
+      virt_text = { { " ", sp.hl } },
+      virt_text_pos = "inline",
+      priority = 199,
+    })
+    -- `eol` text starts one column after the line: that's the space.
+    local used = 1 + text.width(rendered.lines[m.line])
+    for _, icon in ipairs(m.icons) do
+      used = used + text.width(icon.text)
     end
+    local fill = math.max(1, width - used - 1)
+    vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
+      virt_text = { { string.rep("─", fill), sp.hl } },
+      virt_text_pos = "eol",
+      priority = 200,
+    })
+    -- ╰──────  over the blank line after each message, the last one
+    -- included, so the border is always a buffer row: `G` and the window
+    -- bottom show it.
+    vim.api.nvim_buf_set_extmark(buf, ns, m.stop - 1, 0, {
+      virt_text = { { string.rep("─", width), sp.hl } },
+      virt_text_pos = "overlay",
+      priority = 200,
+    })
     -- Above Treesitter's colors and conceals (priority 100).
     local line = rendered.lines[m.line]
     vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { end_col = #line, hl_group = "EunoeHeading", priority = 150 })
@@ -76,13 +73,9 @@ function M.decorate(st)
   end
 end
 
--- The left column of a box, per kind of row.
-local BOX = { top = "╭─", body = "│ ", bottom = "╰─" }
-
 --- 'statuscolumn' of the eunoe window: the left side of each message's
---- box (`╭─`, `│ `, `╰─`), or the bar in bar style, in the speaker's
---- color. Unlike signs, it shows on wrapped rows too. A message folded to
---- one line gets the bar in both styles.
+--- box (`╭─`, `│ `, `╰─`), or a bar for a message folded to one line, in the
+--- speaker's color. Unlike signs, it shows on wrapped rows too.
 ---@return string
 function M.statuscolumn()
   local column, hl = M.left_column(vim.g.statusline_winid, vim.v.lnum, vim.v.virtnum)
@@ -96,29 +89,21 @@ end
 ---@return string text, string? hl
 function M.left_column(win, lnum, virtnum)
   local st = state.of(win)
-  if not st or st.left == 0 then
+  if not st then
     return ""
   end
   local m = virtnum >= 0 and render.message_at(st.rendered, lnum)
   if not m then
     return "  "
   end
-  local kind
+  local hl = st.speakers[m.role].hl
   if lnum == m.line and virtnum == 0 then
     local folded = vim.api.nvim_win_call(win, function()
       return vim.fn.foldclosed(lnum) == lnum
     end)
-    kind = folded and "oneline" or "top"
-  elseif lnum == m.stop then
-    kind = "bottom"
-  else
-    kind = "body"
+    return folded and "▎ " or "╭─", hl
   end
-  local hl = st.speakers[m.role].hl
-  if st.config.view.style ~= "bar" and BOX[kind] then
-    return BOX[kind], hl
-  end
-  return kind == "bottom" and "  " or (st.config.view.bar or "▎") .. " ", hl
+  return lnum == m.stop and "╰─" or "│ ", hl
 end
 
 --- The closed message fold, in one-line mode: the heading with its colors,
@@ -130,10 +115,9 @@ end
 function M.message_line(st, m, width)
   local sp = st.speakers[m.role]
   local r = st.rendered
-  local pad = st.config.heading.pad and r.field_widths or nil
-  local chunks = tpl.render(r.formats[m.role], m.values, pad)
+  local chunks = tpl.render(r.formats[m.role], m.values, r.field_widths)
   local shown = text.width(tpl.text(chunks))
-  if pad and shown < r.heading_width then
+  if shown < r.heading_width then
     chunks[#chunks + 1] = { text = string.rep(" ", r.heading_width - shown) }
   end
   local out, used = {}, 0

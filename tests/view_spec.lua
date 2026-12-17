@@ -43,8 +43,9 @@ return {
   end,
   ["show: fold text says how much is hidden"] = function()
     reset()
-    local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(h.long(30), "\n") } }, {
-      truncate = { lines = 4, open_latest = false },
+    local win, buf = show({
+      { n = 1, prompt = "x", reply = table.concat(h.long(30), "\n") },
+      { n = 2, prompt = "y", reply = "the newest reply starts open" },
     })
     local fold = h.folds(state.bufs[buf].rendered)[1]
     local text = vim.api.nvim_win_call(win, function()
@@ -65,7 +66,6 @@ return {
   ["show: the speakers' parts of a heading are colored, the rest is plain"] = function()
     reset()
     local _, buf = show({ { n = 1, prompt = "Hi", reply = "Hello" } }, {
-      style = "bar",
       speakers = h.speakers("Bot", { user = "U" }),
     })
     h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "#1/1 · You", "Hi", "", "#1/1 · Bot", "Hello", "" })
@@ -83,7 +83,8 @@ return {
     })
     local icons = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })) do
-      if m[4].virt_text then
+      local text = m[4].virt_text and m[4].virt_text[1][1]
+      if text and text ~= " " and not text:find("─") then -- not the box
         icons[#icons + 1] = { m[2], m[3], m[4].virt_text_pos, m[4].virt_text }
       end
     end
@@ -102,13 +103,13 @@ return {
     h.eq(got, { { 0, 2, 3, "[" }, { 0, 7, 8, "]" } }, "concealed with themselves")
     reset()
   end,
-  ["oneline: pad lines up the fields and the messages, pad = false doesn't"] = function()
+  ["oneline: the numbers and the messages line up"] = function()
     local turns = {
       { n = 9, prompt = "a", reply = "b", time = "2026-11-11T09:30:00Z" },
       { n = 10, prompt = "c", reply = "d", time = "2026-11-11T10:45:00Z" },
     }
     local r = render.render(turns, { truncate = false, speakers = h.speakers("Claude") })
-    local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
+    local st = { rendered = r, speakers = h.speakers() }
     local function row(i)
       return vim.fn.join(
         vim.tbl_map(function(c)
@@ -131,14 +132,12 @@ return {
       "#10/10 · You · " .. t2 .. "  c",
       to_width("#10/10 · Claude") .. "  d",
     })
-    st.config.heading.pad = false
-    h.eq({ row(1), row(2) }, { "#9/10 · You · " .. t1 .. "  a", "#9/10 · Claude  b" })
   end,
   ["oneline: the messages line up when padding a number makes the widest heading"] = function()
     local function columns(turns, format)
       local r =
         render.render(turns, { truncate = false, speakers = h.speakers("Claude"), heading = { format = format } })
-      local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
+      local st = { rendered = r, speakers = h.speakers() }
       return vim.tbl_map(function(hd)
         local row = ""
         for _, c in ipairs(draw.message_line(st, hd, 90)) do
@@ -158,10 +157,10 @@ return {
       truncate = false,
       heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
     })
-    local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
+    local st = { rendered = r, speakers = h.speakers() }
     h.eq(draw.message_line(st, r.messages[2], 90)[3][1], "5")
   end,
-  ["show: the left column, box style and bar style"] = function()
+  ["show: the left column"] = function()
     reset()
     local turns = {
       { n = 1, prompt = "Hi", reply = "Hello\nthere", time = "2026-11-11T09:30:00Z" },
@@ -197,11 +196,6 @@ return {
     h.eq((draw.left_column(win, 12, -1)), "  ", "virtual lines")
     vim.cmd("normal o")
     h.eq((draw.left_column(win, 1, 0)), "▎ ", "one-line rows get the bar")
-    vim.cmd("normal o")
-    show(turns, { style = "bar", bar = "▎" })
-    h.eq(column(), { "▎ ", "▎ ", "  ", "▎ ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  ", "▎ ", "▎ ", "  " })
-    show(turns, { style = "bar", bar = false })
-    h.eq((draw.left_column(win, 1, 0)), "", "no bar, no column")
     reset()
   end,
   ["show: the box's borders and the time"] = function()
@@ -268,7 +262,7 @@ return {
   ["show: lines wrap at the window's width when it is narrower than view.wrap"] = function()
     reset()
     local words = string.rep("word ", 40)
-    local _, buf = show({ { n = 1, prompt = words, reply = "ok" } }, { wrap = 80, width = 40, bar = "▎" })
+    local _, buf = show({ { n = 1, prompt = words, reply = "ok" } }, { wrap = 80, width = 40 })
     for _, l in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
       h.truthy(vim.fn.strdisplaywidth(l) <= 40 - 3, "too wide: " .. l)
     end
@@ -369,19 +363,12 @@ return {
     h.truthy(#h.folds(state.bufs[buf].rendered) > 0, "back to compact folds the text again")
     reset()
   end,
-  ["modes: the cycle key, and view.mode for the first open"] = function()
+  ["modes: view.mode is for the first open"] = function()
     reset()
-    local keys = { cycle = "<Tab>" }
-    local win = show(TURNS, { keys = keys, mode = "oneline" })
+    show(TURNS, { mode = "oneline" })
     h.eq(state.mode(), "oneline", "opens in view.mode")
-    local seen = {}
-    for _ = 1, 3 do
-      vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
-      seen[#seen + 1] = state.mode()
-    end
-    h.eq(seen, { "compact", "expanded", "oneline" })
     vim.cmd("normal zR")
-    show(TURNS, { keys = keys, mode = "oneline" })
+    show(TURNS, { mode = "oneline" })
     h.eq(state.mode(), "expanded", "a reload keeps the mode, not view.mode")
     reset()
   end,

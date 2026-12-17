@@ -84,10 +84,8 @@ Each heading has an icon before the name (left out in these examples).
 Icons and names are in the speaker's color (|eunoe-highlights|); the rest
 of the heading is plain. The time is when you sent the prompt, or when the
 reply finished; a reply also shows its model and how long it took. The box
-is open on the right, so long code lines don't break it. With
-`view.style = "bar"` a bar `▎` runs along each message instead
-(|eunoe-config-view|). What the headings show is a template
-(|eunoe-config-heading|).
+is open on the right, so long code lines don't break it. What the
+headings show is a template (|eunoe-config-heading|).
 
 The box is drawn on top of the text (its left side in 'statuscolumn'), and
 needs no extra lines: its top is the heading line, its bottom the blank
@@ -210,8 +208,7 @@ which are fold levels ('foldlevel'):
 `o`, `p` and `O` switch to their mode; the key of the mode that is on does
 nothing. `view.mode` (compact by default) is the mode the split opens in,
 and its label in the hint line is underlined. The cursor stays on its
-message. `keys.cycle` (unset by default, e.g. `"<Tab>"`) goes through the
-modes in the order above. |:Eunoe-mode| and |eunoe.mode()| switch to a mode
+message. |:Eunoe-mode| and |eunoe.mode()| switch to a mode
 by name, and |eunoe-config-view| sets the mode the split opens in. After
 that, the mode is kept when you press `R` or open the split again.
 
@@ -316,8 +313,6 @@ The defaults: >lua
       auto_open = false,
       auto_close = true,
       hints = true,
-      style = "box",
-      bar = "▎",
       mode = "compact",
     },
     keys = {
@@ -329,22 +324,23 @@ The defaults: >lua
       oneline = "o",
       compact = "p",
       expanded = "O",
-      cycle = false,
       zoom = "gz",
       layout = "gl",
       help = "g?",
     },
     truncate = {
       lines = 4,
-      open_latest = true,
     },
     heading = {
-      format = "#{n}/{total} · {icon} {name} · {time}",
+      format = {
+        user = "#{n}/{total} · {icon} {name} · {time}",
+        agent = "#{n}/{total} · {icon} {name} [{model}]"
+          .. " · ⏱ {duration} · {time}",
+      },
       icons = {
         user = "\u{f007}", -- nf-fa-user
         agent = nil,
       },
-      pad = true,
     },
   })
 <
@@ -417,15 +413,6 @@ view.hints ~
     The line of key hints at the top of the split (|eunoe-hints|). `false`
     leaves the window's 'winbar' alone.
 
-view.style ~
-    `"box"`: a box around each message, open on the right, in the
-    speaker's color. `"bar"`: a bar next to each message instead. Both
-    take two columns on the left ('statuscolumn').
-
-view.bar ~
-    The bar's character (1 column) in bar style and for messages folded
-    to one line. `false` turns the bar and its column off in bar style.
-
 view.mode ~
     The mode the split opens in: `"compact"`, `"oneline"` or `"expanded"`
     (|eunoe-modes|). After you switch, the split keeps your mode.
@@ -434,7 +421,7 @@ view.mode ~
 keys ~
     Keys in the split, buffer-local: `close`, `next_turn`, `prev_turn`,
     `reload`, `quote` (Visual mode), for the modes (|eunoe-modes|)
-    `oneline`, `compact`, `expanded` and `cycle` (unset by default), `zoom`
+    `oneline`, `compact` and `expanded`, `zoom`
     (|eunoe-zoom|), `layout` (|eunoe-layout|) and `help` (|eunoe-keys|).
     `false` leaves a key unmapped. The hint line (|eunoe-hints|) shows your
     keys.
@@ -442,11 +429,10 @@ keys ~
                                                        *eunoe-config-truncate*
 truncate ~
     In compact mode, long prompts and replies show their first lines; the
-    rest goes into a closed fold (|eunoe-truncate|). `false` turns truncation
-    off.
+    rest goes into a closed fold (|eunoe-truncate|). The newest reply starts
+    open. `false` turns truncation off.
 
     `lines`         Lines to show before folding the rest.
-    `open_latest`   Leave the newest reply unfolded.
 
                                                         *eunoe-config-heading*
 heading ~
@@ -482,8 +468,8 @@ heading ~
                     format = { agent = "{n} out of {total} · {name}" }
                     format = "**#{n}** {name} [{model}] · {output} out"
 <
-    `pad`         In one-line mode (|eunoe-modes|), line the numbers and
-                  the messages up, here with "#{n}/{total} · {name}": >
+    In one-line mode (|eunoe-modes|) the numbers and the messages line up,
+    here with "#{n}/{total} · {name}": >
                      #9/10 · You     commit and push
                      #9/10 · Claude  I committed and pushed both repos.
                     #10/10 · You     tag v0.1.0

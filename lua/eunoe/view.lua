@@ -21,14 +21,13 @@ for i, name in ipairs(config.MODES) do
 end
 
 --- Set the fold level of the eunoe window for its mode. In compact mode the
---- newest reply's truncation fold is opened (`truncate.open_latest`).
+--- newest reply's truncation fold is opened: it's the one being answered.
 ---@param win integer
 ---@param st eunoe.State
 local function set_level(win, st)
   vim.wo[win].foldlevel = LEVEL[st.mode]
-  local truncate = st.config.truncate
   local latest = st.rendered.messages[#st.rendered.messages]
-  if st.mode == "compact" and truncate and truncate.open_latest and latest and latest.fold then
+  if st.mode == "compact" and latest and latest.fold then
     vim.api.nvim_win_call(win, function()
       vim.cmd(("silent! %dfoldopen"):format(latest.fold))
     end)
@@ -98,7 +97,7 @@ end
 --- The wrap and box widths for the window, its layout and its mode.
 ---@return integer|false wrap, integer box_width
 local function widths(win, st)
-  local width, wrap = layout.text_width(win, st.left), st.config.view[st.layout].wrap
+  local width, wrap = layout.text_width(win), st.config.view[st.layout].wrap
   return layout.wrap_width(width, wrap, st.mode == "compact"), layout.box_width(width, wrap, st.widest or 0)
 end
 
@@ -256,7 +255,7 @@ end
 local function open_window(buf, old, zoomed)
   local st = state.bufs[buf]
   local opts = st.config.view[st.layout]
-  st.normal_size = layout.normal_size(st.layout, opts, st.left)
+  st.normal_size = layout.normal_size(st.layout, opts)
   local win = layout.open(buf, st.layout, zoomed and layout.zoomed_size(st.layout, opts) or st.normal_size)
   st.zoomed = zoomed and layout.size(win, st.layout) or false
   set_win_options(win, st)
@@ -317,10 +316,6 @@ local function mode(name)
   end
 end
 
-local function next_mode(win)
-  M.set_mode(win, config.MODES[(LEVEL[state.of(win).mode] + 1) % #config.MODES + 1])
-end
-
 local function other_layout(win)
   M.set_layout(win, state.of(win).layout == "top" and "right" or "top")
 end
@@ -347,7 +342,6 @@ local KEYS = {
   { "oneline", "one line per message", mode("oneline") },
   { "compact", "a few lines per message", mode("compact") },
   { "expanded", "everything open", mode("expanded") },
-  { "cycle", "next mode", next_mode },
   { "zoom", "zoom the split, and back", M.toggle_zoom },
   { "layout", "switch the layout, top or right", other_layout },
   { "help", "keys in :help", M.help },
@@ -420,7 +414,7 @@ function M.show(conversation, opts)
   local options, kept = config.options, state.kept
   local win, old = state.current()
   local buf = old and old.buf or create_buffer()
-  local session, bar = conversation.session, options.view.bar
+  local session = conversation.session
   pcall(vim.api.nvim_buf_set_name, buf, ("eunoe://%s/%s"):format(session.reader, session.id))
   require("eunoe.highlight").setup()
 
@@ -437,8 +431,6 @@ function M.show(conversation, opts)
     loaded = os.time(),
     reload = opts.reload,
     config = options,
-    -- The box's side, or the bar (unless it's off).
-    left = (options.view.style ~= "bar" or (bar and bar ~= "")) and 2 or 0,
     mode = kept.mode,
     layout = kept.layout,
     zoomed = old and old.zoomed or false,

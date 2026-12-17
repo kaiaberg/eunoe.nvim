@@ -47,7 +47,7 @@ local TURNS = {
 }
 
 local function show(extra)
-  return h.show(TURNS, vim.tbl_extend("force", { truncate = { lines = 4, open_latest = false } }, extra or {}))
+  return h.show(TURNS, extra)
 end
 
 --- Display width of the widest buffer line in a message (not a heading).
@@ -78,12 +78,11 @@ end
 
 return {
   ["layout: the column fits the text by default, else a fraction or columns"] = function()
-    local function width(opts, left)
-      return layout.normal_size("right", opts, left or 2)
+    local function width(opts)
+      return layout.normal_size("right", opts)
     end
     with_columns(200, function()
       h.eq(width({ wrap = 80 }), 83, "wrap + left column + margin")
-      h.eq(width({ wrap = 80 }, 0), 81, "no left column")
       h.eq(width({ wrap = false }), 80, "no wrap: 40%")
       h.eq(width({ wrap = 80, width = 0.5 }), 100)
       h.eq(width({ wrap = 80, width = 70 }), 70)
@@ -127,9 +126,8 @@ return {
     with_columns(200, function()
       local win, buf = show({ mode = "compact" })
       local st = state.bufs[buf]
-      -- The second reply is truncated; open it and put the cursor in it.
-      local folds = h.folds(st.rendered)
-      local fold = folds[#folds][1]
+      -- The first reply is truncated; open it and put the cursor in it.
+      local fold = st.rendered.messages[2].fold
       vim.cmd(fold .. "foldopen")
       vim.api.nvim_win_set_cursor(win, { fold + 1, 12 })
       vim.cmd("normal! zz")
@@ -148,9 +146,9 @@ return {
       vim.api.nvim_win_set_width(win, 50)
       settle()
       h.eq({ source_pos() }, before, "same source position")
-      folds = h.folds(state.bufs[buf].rendered)
-      h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "the opened fold is still open")
-      h.truthy(vim.fn.foldclosed(folds[1][1]) ~= -1, "the others stay closed")
+      local messages = state.bufs[buf].rendered.messages
+      h.eq(vim.fn.foldclosed(messages[2].fold), -1, "the opened fold is still open")
+      h.truthy(vim.fn.foldclosed(messages[1].fold) ~= -1, "the others stay closed")
     end)
   end,
   ["zoom: wider, prose still at wrap, boxes fit the code; back to the width before"] = function()
@@ -414,7 +412,7 @@ return {
       local win, buf = show({ layout = "top" })
       h.eq(state.bufs[buf].layout, "top")
       h.eq(vim.api.nvim_win_get_width(win), 200)
-      h.eq(vim.api.nvim_win_get_height(win), layout.normal_size("top", { height = 0.4 }, 2))
+      h.eq(vim.api.nvim_win_get_height(win), layout.normal_size("top", { height = 0.4 }))
       h.eq(vim.wo[win].winfixheight, true)
       h.eq(vim.wo[win].winfixwidth, false)
       h.eq(state.bufs[buf].box_width, 197, "the boxes take the full width, less the left column")
@@ -438,7 +436,7 @@ return {
       view.set_layout(new, "top")
       local back = state.current()
       h.eq(state.bufs[buf].layout, "top")
-      h.eq(vim.api.nvim_win_get_height(back), layout.normal_size("top", { height = 0.4 }, 2))
+      h.eq(vim.api.nvim_win_get_height(back), layout.normal_size("top", { height = 0.4 }))
       h.eq(#vim.api.nvim_tabpage_list_wins(0), 2)
     end)
   end,

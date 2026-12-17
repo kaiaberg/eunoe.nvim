@@ -61,12 +61,6 @@ M.defaults = {
     --- closes). Without it, `:wq` in the `Ctrl+G` editor leaves Neovim
     --- running with only the split, and the agent keeps waiting.
     auto_close = true,
-    --- "box": a box around each message, in the speaker's color.
-    --- "bar": a colored bar next to each message instead.
-    style = "box",
-    --- The bar's character in bar style (and in one-line mode). `false`
-    --- for no bar in bar style.
-    bar = "▎",
     --- The mode the split opens in: "compact" (a few lines per message,
     --- the rest folded), "oneline" (one line per message) or "expanded"
     --- (everything open). After that, the split keeps the mode you switch
@@ -94,8 +88,6 @@ M.defaults = {
       --- nf-cod-claude), or nf-md-robot for agents without one.
       agent = nil,
     },
-    --- In one-line mode, line the numbers and the messages up.
-    pad = true,
   },
   --- Keys in the eunoe split (buffer-local). `false` leaves a key unmapped.
   keys = {
@@ -111,9 +103,6 @@ M.defaults = {
     compact = "p",
     --- Everything open.
     expanded = "O",
-    --- The next mode: one-line → compact → expanded. Unset by default;
-    --- e.g. "<Tab>".
-    cycle = false,
     --- Zoom the split (`view.right.zoom` or `view.top.zoom`), and back.
     zoom = "gz",
     --- Switch the split between the layouts (`view.layout`).
@@ -125,14 +114,12 @@ M.defaults = {
   --- the rest goes into a closed fold. Text wraps at the window's width,
   --- so a line here is a screen row. A code block is never split: when the
   --- cut would fall inside one, it moves before the block, or the block's
-  --- first lines show when it starts the message. `false` turns
-  --- truncation off.
+  --- first lines show when it starts the message. The newest reply starts
+  --- open (it's the one being answered); `zc` closes its fold. `false`
+  --- turns truncation off.
   truncate = {
     --- Lines to show before folding the rest.
     lines = 4,
-    --- Leave the newest reply unfolded (it's the one being answered); its
-    --- fold still exists, so `zc` closes it.
-    open_latest = true,
   },
 }
 
@@ -200,10 +187,6 @@ local SCHEMA = {
       focus = BOOL,
       auto_close = BOOL,
       mode = one_of(M.MODES),
-      style = one_of({ "box", "bar" }),
-      bar = opt(function(v)
-        return v == false or (type(v) == "string" and vim.fn.strdisplaywidth(v) <= 2)
-      end, "false or a string of 1 or 2 columns"),
     },
   },
   keys = {
@@ -213,7 +196,7 @@ local SCHEMA = {
   },
   truncate = {
     or_false = true,
-    fields = { lines = COUNT, open_latest = BOOL },
+    fields = { lines = COUNT },
   },
   heading = {
     fields = {
@@ -222,7 +205,6 @@ local SCHEMA = {
         "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output)"
       ),
       icons = { or_false = true, fields = { user = STRING, agent = STRING } },
-      pad = BOOL,
     },
   },
 }

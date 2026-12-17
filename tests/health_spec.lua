@@ -82,7 +82,7 @@ return {
     h.eq(config.validate({}), {})
     h.eq(config.validate(vim.deepcopy(config.defaults)), {})
     h.eq(config.validate({ truncate = false, view = { right = { wrap = false } }, keys = { quote = false } }), {})
-    h.eq(config.validate({ heading = { icons = false, pad = false } }), {})
+    h.eq(config.validate({ heading = { icons = false } }), {})
     h.eq(config.validate({ heading = { icons = { agent = "A" } } }), {})
     h.eq(config.validate({ heading = { format = "{n} of {total}" } }), {})
     h.eq(config.validate({ heading = { format = "**{n}** {name} {model}" } }), {})
@@ -92,9 +92,8 @@ return {
     h.eq(config.validate({ heading = { format = "{n} {nope}" } }), {
       'heading.format: expected a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output), got "{n} {nope}"',
     })
-    h.eq(config.validate({ heading = { icons = { user = 1 }, pad = "yes" } }), {
+    h.eq(config.validate({ heading = { icons = { user = 1 } } }), {
       "heading.icons.user: expected a string, got 1",
-      'heading.pad: expected true or false, got "yes"',
     })
     config.setup({ heading = { icons = false } })
     h.eq(config.options.heading.icons, false)

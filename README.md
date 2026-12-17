@@ -112,9 +112,7 @@ icon (left out in these examples) and a time: when you sent the prompt,
 or when the reply finished, with its model and how long it took. The
 box is open on the right, so long code lines don't break it, and it
 needs no extra lines: its top is the heading, its bottom the blank line
-between messages. `view = { style = "bar" }` shows a bar next to each
-message instead. What the headings show is a
-[template](#heading-format).
+between messages. What the headings show is a [template](#heading-format).
 
 The box is drawn on top of the text, and the heading line is the text of
 the heading itself (`#6/12 · You · 09:30`), so `/#6\/` finds turn 6. The
@@ -212,16 +210,14 @@ Every message is a fold, so the split has three modes:
 `o`, `p` and `O` switch to their mode; a key for the mode that's on does
 nothing. `view.mode` (compact by default) is the mode the split opens in,
 and its label in the hint line is underlined. The cursor stays on its
-message. `keys.cycle`
-(unset by default, e.g. `"<Tab>"`) goes through the modes in this order:
-one line, compact, expanded. `:Eunoe mode oneline` and
+message. `:Eunoe mode oneline` and
 `require("eunoe").mode("oneline")` switch by name, and `view.mode` sets
 the mode the split opens in. After that, the mode is kept when you press
 `R` or open the split again.
 
 One-line mode shows each message's heading and the start of its text.
-Use it to skim a long session or find a message, then open it with `o`
-or `za`:
+Use it to skim a long session or find a message, then open it with `za`,
+or all of them with `p`:
 
 ```
 #6/12 · You · 09:30                        Can you skip system reminders?
@@ -230,7 +226,7 @@ or `za`:
 ```
 
 Numbers are padded to the same width, and the headings too, so the
-messages line up (`heading.pad`).
+messages line up.
 
 Searching with `/` opens the messages that match. Expanded mode shows
 everything, e.g. to read or search a whole session.
@@ -325,12 +321,6 @@ require("eunoe").setup({
     -- too, so Neovim exits and the agent gets your prompt. :close and
     -- :only don't count.
     auto_close = true,
-    -- "box": a box around each message, open on the right. "bar": a bar
-    -- next to each message instead.
-    style = "box",
-    -- The bar's character, in bar style and for messages folded to one
-    -- line. false: no bar in bar style.
-    bar = "▎",
     -- The mode the split opens in: "compact", "oneline" or "expanded".
     mode = "compact",
   },
@@ -341,21 +331,19 @@ require("eunoe").setup({
     prev_turn = "[[",
     reload = "R",
     quote = ">", -- Visual mode
-    oneline = "o", -- one line per message, and back
-    compact = "p", -- a few lines per message, and back
-    expanded = "O", -- everything open, and back
-    cycle = false, -- the next mode, e.g. "<Tab>"
+    oneline = "o", -- one line per message
+    compact = "p", -- a few lines per message
+    expanded = "O", -- everything open
     zoom = "gz", -- zoom the split, and back
     layout = "gl", -- switch the layout, top or right
     help = "g?", -- the keys in :help
   },
   -- In compact mode, long prompts and replies show their first lines; the
-  -- rest goes into a closed fold. false turns truncation off.
+  -- rest goes into a closed fold. The newest reply starts open. false turns
+  -- truncation off.
   truncate = {
     -- Lines to show before folding the rest. A code block is never split.
     lines = 4,
-    -- Leave the newest reply unfolded.
-    open_latest = true,
   },
   -- What the message headings show, as a template (see "Heading format").
   heading = {
@@ -372,8 +360,6 @@ require("eunoe").setup({
       -- nf-md-robot for agents without one.
       agent = nil,
     },
-    -- In one-line mode, line the numbers and the messages up.
-    pad = true,
   },
 })
 ```
@@ -439,7 +425,9 @@ changed:
 | `truncate.chars`, `truncate.prompt`, `truncate.reply` | `truncate.lines` (lines, not characters) |
 | `heading.number`, `heading.separator`, `heading.names`, `heading.time` | [`heading.format`](#heading-format) |
 
-The `EunoeTime` highlight group is gone: the time is part of the heading.
+`view.style`, `view.bar`, `heading.pad`, `truncate.open_latest` and
+`keys.cycle` are gone; eunoe does what their defaults did. The `EunoeTime`
+highlight group is gone too: the time is part of the heading.
 
 ## Colors
 

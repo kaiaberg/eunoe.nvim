@@ -19,7 +19,6 @@ local M = {}
 ---@field loaded integer When the session was read (seconds since the epoch).
 ---@field reload fun()
 ---@field config eunoe.Config The options when the session was read.
----@field left integer Columns of the left column: the box's side or the bar.
 ---@field mode "oneline"|"compact"|"expanded"
 ---@field layout "top"|"right"
 ---@field zoomed integer|false The zoomed size, or false.

@@ -13,7 +13,6 @@ local HINTS = {
   { keys = { "zoom" }, text = "zoom" },
   { keys = { "next_turn", "prev_turn" }, text = "turns" },
   { keys = { "quote" }, text = "quote" },
-  { keys = { "cycle" }, text = "next mode" },
   { keys = { "close" }, text = "close" },
   { keys = { "reload" }, text = "reload" },
 }

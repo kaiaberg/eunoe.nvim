@@ -29,7 +29,6 @@ local M = {}
 
 ---@class eunoe.HeadingOpts
 ---@field format string|table? The heading template, or a `{ user, agent }` pair.
----@field pad boolean? In one-line mode, line the messages up (default true).
 
 --- The values of a heading's template for one message of a turn. The time
 --- is when the prompt was sent or the reply finished. Duration, model and

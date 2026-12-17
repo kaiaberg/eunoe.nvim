@@ -85,14 +85,14 @@ function M.show(turns, o)
   o = o or {}
   local config, state = require("eunoe.config"), require("eunoe.state")
   local view = { right = { width = o.width, wrap = o.wrap }, top = { height = o.height }, layout = "right" }
-  for _, name in ipairs({ "layout", "mode", "style", "bar", "hints", "auto_close" }) do
+  for _, name in ipairs({ "layout", "mode", "hints", "auto_close" }) do
     if o[name] ~= nil then
       view[name] = o[name]
     end
   end
   local truncate = o.truncate
   if truncate == nil then
-    truncate = { lines = 4, open_latest = true }
+    truncate = { lines = 4 }
   end
   config.setup({ view = view, keys = o.keys, truncate = truncate, heading = o.heading })
   if o.layout then

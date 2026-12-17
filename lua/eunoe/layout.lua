@@ -3,6 +3,9 @@
 --- can change: the height at the top, the width at the right.
 local M = {}
 
+-- Columns of the left column: the box's side.
+local LEFT = 2
+
 -- `min`: the smallest size. `spare` and `zoom_spare`: what's left for the
 -- other windows, normally and zoomed.
 local LAYOUTS = {
@@ -44,11 +47,10 @@ end
 --- and a margin, or 40% without `wrap`.
 ---@param name "top"|"right"
 ---@param opts table `view.top` or `view.right`
----@param left integer Columns of the left column.
 ---@return integer
-function M.normal_size(name, opts, left)
+function M.normal_size(name, opts)
   local layout = LAYOUTS[name]
-  local spec = opts[layout.size] or (opts.wrap and opts.wrap + left + 1) or 0.4
+  local spec = opts[layout.size] or (opts.wrap and opts.wrap + LEFT + 1) or 0.4
   return resolve(layout, spec, layout.spare)
 end
 
@@ -89,10 +91,9 @@ end
 
 --- Columns for text in a window: without the left column and a margin.
 ---@param win integer
----@param left integer
 ---@return integer
-function M.text_width(win, left)
-  return math.max(1, vim.api.nvim_win_get_width(win) - left - 1)
+function M.text_width(win)
+  return math.max(1, vim.api.nvim_win_get_width(win) - LEFT - 1)
 end
 
 --- The width to wrap text at: the layout's `wrap`, or less in a narrower
