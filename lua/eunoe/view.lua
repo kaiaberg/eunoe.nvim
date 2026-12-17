@@ -1,368 +1,15 @@
 --- The conversation buffer: rendering turns into Markdown with truncation
 --- folds, and the split that shows it.
+local format = require("eunoe.format")
 local tpl = require("eunoe.heading")
 local layout = require("eunoe.layout")
-local width_of = require("eunoe.text").width
+local render = require("eunoe.render")
+local text = require("eunoe.text")
 
 local M = {}
 
----@class eunoe.Message
----@field turn integer Turn number.
----@field role "prompt"|"reply"
----@field line integer Its heading line (1-based).
----@field first integer First line of its text.
----@field last integer Last line of its text.
----@field stop integer The blank line after it; its fold in one-line mode is `line` to `stop`.
----@field fold integer? First line of its cut text, folded up to `last`.
----@field source string[] Its original lines.
----@field values table<string, string?> The values of its heading's template.
----@field icons { col: integer, text: string }[] The speaker's icon as virtual text, with its space: 0-based byte column and text.
----@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
-
----@class eunoe.Rendered
----@field lines string[]
----@field messages eunoe.Message[]
----@field info table<integer, { message: integer, src: integer, skip: integer, delta: integer }> Line of a message's text → its message and where in the source it comes from.
----@field formats table<string, string> The heading template of each role.
----@field field_widths table<string, integer> Widest shown text of each template field, by the field's template text (one-line padding).
----@field heading_width integer Widest heading with its numbers padded, in columns (one-line padding).
-
-local function is_fence(line)
-  return line:match("^%s*```") or line:match("^%s*~~~")
-end
-
---- Where to cut `lines` so that `limit` lines stay visible: the number of
---- lines to keep, or nil when nothing should be folded. A fenced code block
---- that the cut would split moves the cut before its fence, when there's
---- text before the fence; a message that starts with the fence shows the
---- first `limit` lines of it instead.
----@param lines string[]
----@param limit integer
----@return integer?
-function M.cut(lines, limit)
-  if #lines <= limit then
-    return nil
-  end
-  local keep = limit
-  local in_fence, fence_start = false, nil
-  for i = 1, limit do
-    if is_fence(lines[i]) then
-      in_fence = not in_fence
-      fence_start = in_fence and i or nil
-    end
-  end
-  if in_fence then
-    for j = 1, fence_start - 1 do
-      if lines[j]:find("%S") then
-        keep = fence_start - 1
-        break
-      end
-    end
-  end
-  -- Nothing (or only blank lines) left to fold.
-  for j = keep + 1, #lines do
-    if lines[j]:find("%S") then
-      return keep
-    end
-  end
-  return nil
-end
-
----@class eunoe.Piece
----@field text string The rendered line.
----@field skip integer Leading bytes that aren't source text (a continuation's indent).
----@field delta integer Source byte = rendered byte + delta, for bytes after `skip`.
-
---- Break one line at spaces so no part is wider than `width`, keeping
---- Markdown structure: continuation lines of a list item are indented
---- under its text, quoted lines repeat their `>` prefix. A word wider than
---- `width` (a URL, say) stays whole. The spacing between words is kept, so
---- every piece maps back to a byte range of the original line.
----@param line string
----@param width integer
----@return eunoe.Piece[]
-local function wrap_line(line, width)
-  if width_of(line) <= width then
-    return { { text = line, skip = 0, delta = 0 } }
-  end
-  local quote = line:match("^%s*>[>%s]*") or ""
-  local rest = line:sub(#quote + 1)
-  local marker = rest:match("^%s*[-*+]%s+") or rest:match("^%s*%d+[.)]%s+") or rest:match("^%s*")
-  local head = #quote + #marker -- bytes of the first piece's prefix
-  local cont = quote .. string.rep(" ", width_of(marker))
-
-  local words = {}
-  for ws, we in line:sub(head + 1):gmatch("()%S+()") do
-    words[#words + 1] = { head + ws, head + we - 1 }
-  end
-  if #words == 0 then
-    return { { text = line, skip = 0, delta = 0 } }
-  end
-
-  local pieces = {}
-  local first_word = 1
-  local function piece_width(from, to)
-    local prefix_width = #pieces == 0 and width_of(line:sub(1, head)) or width_of(cont)
-    return prefix_width + width_of(line:sub(words[from][1], words[to][2]))
-  end
-  local function emit(from, to)
-    local ws, we = words[from][1], words[to][2]
-    if #pieces == 0 then
-      pieces[1] = { text = line:sub(1, we), skip = 0, delta = 0 }
-    else
-      pieces[#pieces + 1] = { text = cont .. line:sub(ws, we), skip = #cont, delta = ws - #cont - 1 }
-    end
-  end
-  for i = 2, #words do
-    if piece_width(first_word, i) > width then
-      emit(first_word, i - 1)
-      first_word = i
-    end
-  end
-  emit(first_word, #words)
-  return pieces
-end
-
---- Break the lines of a message longer than `width` into several lines,
---- leaving fenced code blocks and table rows alone.
----@param lines string[]
----@param width integer|false|nil No wrapping when false or nil.
----@return string[] lines
----@return { src: integer, skip: integer, delta: integer }[] info Per output line: its source line and offsets.
-function M.wrap(lines, width)
-  local out, info, in_fence = {}, {}, false
-  local function keep(i, line)
-    out[#out + 1] = line
-    info[#info + 1] = { src = i, skip = 0, delta = 0 }
-  end
-  for i, line in ipairs(lines) do
-    if is_fence(line) then
-      in_fence = not in_fence
-      keep(i, line)
-    elseif not width or in_fence or line:match("^%s*|") then
-      keep(i, line)
-    else
-      for _, p in ipairs(wrap_line(line, width)) do
-        out[#out + 1] = p.text
-        info[#info + 1] = { src = i, skip = p.skip, delta = p.delta }
-      end
-    end
-  end
-  return out, info
-end
-
----@class eunoe.HeadingOpts
----@field format string|table? The heading template, or a `{ user, agent }` pair.
----@field pad boolean? In one-line mode, line the messages up (default true).
-
---- A duration as `45s`, `3m 12s` or `1h 05m`, or nil.
----@param ms integer?
----@return string?
-function M.duration(ms)
-  if type(ms) ~= "number" then
-    return nil
-  end
-  local s = math.floor(ms / 1000 + 0.5)
-  if s < 60 then
-    return s .. "s"
-  elseif s < 3600 then
-    return ("%dm %02ds"):format(math.floor(s / 60), s % 60)
-  end
-  return ("%dh %02dm"):format(math.floor(s / 3600), math.floor(s % 3600 / 60))
-end
-
---- A token count as `240`, `21.2k` or `1.3M`, or nil.
----@param n integer?
----@return string?
-function M.tokens(n)
-  if type(n) ~= "number" then
-    return nil
-  elseif n < 1000 then
-    return tostring(n)
-  elseif n < 100000 then
-    return ("%.1fk"):format(n / 1000)
-  elseif n < 1000000 then
-    return ("%.0fk"):format(n / 1000)
-  end
-  return ("%.1fM"):format(n / 1000000)
-end
-
---- The values of a heading's template for one message of a turn. The time
---- is when the prompt was sent or the reply finished. Duration, model and
---- tokens are the reply's; the model goes without the agent's name in front
---- (`claude-opus-5-5` is `opus-5-5`), which the heading shows already.
----@param turn eunoe.Turn
----@param role "prompt"|"reply"
----@param name string
----@param icon string|false|nil
----@param total integer
----@return table<string, string?>
-function M.heading_values(turn, role, name, icon, total)
-  local v = { n = tostring(turn.n), total = tostring(total), name = name, icon = icon or nil }
-  if role == "prompt" then
-    v.time = M.clock(turn.time)
-  else
-    -- Without a prompt, the turn's time is the reply's.
-    v.time = M.clock(turn.reply_time or (not turn.prompt and turn.time or nil))
-    v.duration = M.duration(turn.duration_ms)
-    local prefix = name:lower() .. "-"
-    v.model = turn.model and vim.startswith(turn.model, prefix) and turn.model:sub(#prefix + 1) or turn.model
-    v.input = M.tokens(turn.input_tokens)
-    v.output = M.tokens(turn.output_tokens)
-  end
-  return v
-end
-
---- Whether a message's first line would merge with the heading line
---- above it into other Markdown: `---`/`===` would make the heading a
---- setext heading, indented code and ordered lists not starting at 1
---- would continue its paragraph. Those messages get a blank line after
---- the heading.
----@param first string?
----@return boolean
-local function merges(first)
-  if not first then
-    return false
-  end
-  return first:match("^ ? ? ?%-+%s*$") ~= nil
-    or first:match("^ ? ? ?=+%s*$") ~= nil
-    or first:match("^    ") ~= nil
-    or first:match("^\t") ~= nil
-    or (first:match("^ ? ? ?(%d+)[.)]%s") or "1") ~= "1"
-end
-
---- Render turns into lines and messages.
----@param turns eunoe.Turn[]
----@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, agent: string?, heading: eunoe.HeadingOpts?, icons: { prompt: string|false?, reply: string|false? }? }
----@return eunoe.Rendered
-function M.render(turns, opts)
-  local hopts = opts.heading or {}
-  local icons = opts.icons or {}
-  local names = { prompt = "You", reply = opts.agent or "Agent" }
-  local total = math.max(opts.total or 0, #turns)
-  for _, turn in ipairs(turns) do
-    total = math.max(total, turn.n)
-  end
-  local formats = {
-    prompt = tpl.for_role(hopts.format, "user"),
-    reply = tpl.for_role(hopts.format, "agent"),
-  }
-  local out = {
-    lines = {},
-    messages = {},
-    info = {},
-    formats = formats,
-    field_widths = {},
-    heading_width = 0,
-  }
-  local lines, messages = out.lines, out.messages
-  local limit = opts.truncate and opts.truncate.lines
-  local function add(l)
-    lines[#lines + 1] = l
-  end
-  local function message(turn, role, text)
-    local values = M.heading_values(turn, role, names[role], icons[role], total)
-    local chunks, widths = tpl.render(formats[role], values)
-    for src, w in pairs(widths) do
-      out.field_widths[src] = math.max(out.field_widths[src] or 0, w)
-    end
-    local plain, drawn = tpl.without_icons(chunks)
-    add(tpl.text(plain))
-    local source = vim.split(text, "\n", { plain = true })
-    local m = {
-      turn = turn.n,
-      role = role,
-      line = #lines,
-      source = source,
-      values = values,
-      icons = drawn,
-      spans = tpl.spans(plain),
-    }
-    messages[#messages + 1] = m
-    local body, info = M.wrap(source, opts.wrap)
-    if merges(body[1]) then
-      add("")
-    end
-    m.first, m.last = #lines + 1, #lines + #body
-    for i, l in ipairs(body) do
-      add(l)
-      info[i].message = #messages
-      out.info[#lines] = info[i]
-    end
-    local keep = limit and M.cut(body, limit)
-    m.fold = keep and m.first + keep or nil
-    add("")
-    m.stop = #lines
-  end
-
-  if #turns == 0 then
-    add("_No conversation yet._")
-    return out
-  end
-  if opts.total and opts.total > #turns then
-    add(("_The last %d of %d turns. `:Eunoe all` shows all of them._"):format(#turns, opts.total))
-    add("")
-  end
-  for _, turn in ipairs(turns) do
-    if turn.prompt then
-      message(turn, "prompt", turn.prompt)
-    end
-    local reply = turn.reply or "_(no reply)_"
-    if turn.interrupted then
-      reply = reply .. "\n\n_(interrupted)_"
-    end
-    message(turn, "reply", reply)
-  end
-  -- Padding the numbers can make another heading the widest, so measure the
-  -- padded headings, once all field widths are known.
-  for _, m in ipairs(messages) do
-    local padded = tpl.text((tpl.render(formats[m.role], m.values, out.field_widths)))
-    out.heading_width = math.max(out.heading_width, width_of(padded))
-  end
-  return out
-end
-
 -- Per-buffer state: rendered data, keyed by buffer number.
 M.state = {}
-
-local function group(n)
-  local s = tostring(n)
-  return (s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
-end
-
---- A message's text as one line: whitespace collapsed, code fences and
---- leading Markdown markers (`#`, `>`) left out.
----@param lines string[]
----@return string
-function M.flatten(lines)
-  local parts = {}
-  for _, line in ipairs(lines) do
-    if not is_fence(line) then
-      local t = vim.trim(line):gsub("^#+%s+", ""):gsub("^>[>%s]*", "")
-      if t ~= "" then
-        parts[#parts + 1] = t
-      end
-    end
-  end
-  return (table.concat(parts, " "):gsub("%s+", " "))
-end
-
---- Cut `text` to `width` display columns, with "…" when it's cut.
-local function clip(text, width)
-  if width_of(text) <= width then
-    return text
-  end
-  if width < 1 then
-    return ""
-  end
-  local n = vim.fn.strchars(text)
-  -- Cut by characters until it fits; wide characters can take two columns.
-  local keep = math.min(n, width - 1)
-  while keep > 0 and width_of(vim.fn.strcharpart(text, 0, keep)) > width - 1 do
-    keep = keep - 1
-  end
-  return vim.trim(vim.fn.strcharpart(text, 0, keep)) .. "…"
-end
 
 --- The closed message fold, in one-line mode: the heading with its colors,
 --- then the start of the message.
@@ -376,21 +23,21 @@ function M.message_line(st, m, width)
   local r = st.rendered
   local pad = h.pad ~= false and r.field_widths or nil
   local chunks = tpl.render(r.formats[m.role], m.values, pad)
-  local shown = width_of(tpl.text(chunks))
+  local shown = text.width(tpl.text(chunks))
   if pad and shown < r.heading_width then
     chunks[#chunks + 1] = { text = string.rep(" ", r.heading_width - shown) }
   end
   local out, used = {}, 0
-  local function push(text, hl)
-    out[#out + 1] = { text, hl }
-    used = used + width_of(text)
+  local function push(str, hl)
+    out[#out + 1] = { str, hl }
+    used = used + text.width(str)
   end
   for _, c in ipairs(chunks) do
     push(c.text, c.speaker and sp.hl or "EunoeOneline")
   end
-  local text = M.flatten(m.source)
-  if text ~= "" and width - used > 4 then
-    push("  " .. clip(text, width - used - 2), "EunoeOneline")
+  local start = text.flatten(m.source)
+  if start ~= "" and width - used > 4 then
+    push("  " .. text.clip(start, width - used - 2), "EunoeOneline")
   end
   return out
 end
@@ -399,12 +46,12 @@ end
 --- fold hides.
 function M.foldtext()
   local st = M.state[vim.api.nvim_get_current_buf()]
-  local m = st and M.message_at(st.rendered, vim.v.foldstart)
+  local m = st and render.message_at(st.rendered, vim.v.foldstart)
   if m and m.line == vim.v.foldstart then
     local width = vim.api.nvim_win_get_width(0)
     return M.message_line(st, m, st.wrap and math.min(width, st.wrap) or width)
   elseif m and m.fold == vim.v.foldstart then
-    return { { ("… %s more lines (za to expand)"):format(group(m.last - m.fold + 1)), "EunoeTruncated" } }
+    return { { ("… %s more lines (za to expand)"):format(format.count(m.last - m.fold + 1)), "EunoeTruncated" } }
   end
   return vim.fn.foldtext()
 end
@@ -519,26 +166,6 @@ function M.mode(win)
   return st and st.mode or M.kept_mode or require("eunoe.config").options.view.mode
 end
 
---- The message at a line: the last one whose heading is at or above it.
----@param rendered eunoe.Rendered
----@param lnum integer
----@return eunoe.Message? message, integer? index
-function M.message_at(rendered, lnum)
-  local all = rendered.messages
-  local lo, hi = 1, #all
-  while lo <= hi do
-    local mid = math.floor((lo + hi) / 2)
-    if all[mid].line <= lnum then
-      lo = mid + 1
-    else
-      hi = mid - 1
-    end
-  end
-  if hi > 0 then
-    return all[hi], hi
-  end
-end
-
 ---@class eunoe.Status
 ---@field buf integer The eunoe buffer.
 ---@field agent string The agent's display name ("Claude Code").
@@ -563,7 +190,7 @@ function M.status(buf)
   end
   local win = find_win(buf)
   local session = st.session or {}
-  local m = win and M.message_at(st.rendered, vim.api.nvim_win_get_cursor(win)[1])
+  local m = win and render.message_at(st.rendered, vim.api.nvim_win_get_cursor(win)[1])
   return {
     buf = buf,
     agent = session.label or session.reader or "Agent",
@@ -613,38 +240,6 @@ M.ROBOT = "\u{f06a9}"
 ---@field icon string|false? Icon before the name; false or nil for none.
 ---@field hl string Highlight group of the heading line.
 
---- Seconds since the epoch for an ISO 8601 UTC timestamp
---- (`2026-11-11T09:30:00.123Z`), or nil.
----@param iso string?
----@return integer?
-function M.epoch(iso)
-  local y, mo, d, hh, mm, ss = tostring(iso):match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then
-    return nil
-  end
-  -- os.time() reads the table as local time; shift by the UTC offset at
-  -- that moment.
-  local t = os.time({ year = y, month = mo, day = d, hour = hh, min = mm, sec = ss, isdst = false })
-  local utc = os.date("!*t", t)
-  utc.isdst = false
-  return t + (t - os.time(utc))
-end
-
---- A timestamp as local time: `09:30` today, `Nov 10 09:30` before.
----@param iso string?
----@param now integer? Seconds since the epoch (for tests).
----@return string?
-function M.clock(iso, now)
-  local t = M.epoch(iso)
-  if not t then
-    return nil
-  end
-  if os.date("%Y-%m-%d", t) == os.date("%Y-%m-%d", now or os.time()) then
-    return os.date("%H:%M", t)
-  end
-  return os.date("%b %d %H:%M", t)
-end
-
 ---@class eunoe.Decorations
 ---@field style "box"|"bar"? A box around each message (default) or a bar next to it.
 ---@field width integer? Columns of the box, from the left column's end.
@@ -675,9 +270,9 @@ function M.decorate(buf, rendered, speakers, deco)
         priority = 199,
       })
       -- `eol` text starts one column after the line: that's the space.
-      local used = 1 + width_of(rendered.lines[m.line])
+      local used = 1 + text.width(rendered.lines[m.line])
       for _, icon in ipairs(m.icons) do
-        used = used + width_of(icon.text)
+        used = used + text.width(icon.text)
       end
       local fill = math.max(1, width - used - 1)
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
@@ -745,7 +340,7 @@ function M.left_column(win, lnum, virtnum)
   if not st or st.left == 0 then
     return ""
   end
-  local m = virtnum >= 0 and M.message_at(st.rendered, lnum)
+  local m = virtnum >= 0 and render.message_at(st.rendered, lnum)
   if not m then
     return "  "
   end
@@ -1048,7 +643,7 @@ local function anchor(rendered, lnum, col)
     -- The source byte at `col` (0-based), or where the line's text starts.
     return { message = info.message, src = info.src, col = math.max(col or 0, info.skip) + info.delta + 1 }
   end
-  local m, index = M.message_at(rendered, lnum)
+  local m, index = render.message_at(rendered, lnum)
   if m then
     return { message = index, offset = lnum - m.line, bottom = lnum == m.stop }
   end
@@ -1123,7 +718,7 @@ local function draw(win)
   local buf = vim.api.nvim_win_get_buf(win)
   local st = M.state[buf]
   st.wrap = widths(win, st)
-  local rendered = M.render(st.turns, {
+  local rendered = render.render(st.turns, {
     -- Only compact mode cuts text into folds.
     truncate = st.mode == "compact" and st.truncate or false,
     total = st.total,
@@ -1137,7 +732,7 @@ local function draw(win)
   for lnum in pairs(rendered.info) do
     local l = rendered.lines[lnum]
     if #l > st.widest or l:find("\t", 1, true) then
-      st.widest = math.max(st.widest, width_of(l))
+      st.widest = math.max(st.widest, text.width(l))
     end
   end
   st.box_width = select(2, widths(win, st))
@@ -1377,7 +972,7 @@ function M.winbar()
   local items, layout, help = M.hint_items(st, win)
   local room = vim.api.nvim_win_get_width(win) - 1
   local function w(item)
-    return width_of(item.key) + 1 + width_of(item.text)
+    return text.width(item.key) + 1 + text.width(item.text)
   end
   if help then
     room = room - w(help) - 2

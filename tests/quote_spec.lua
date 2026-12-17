@@ -1,11 +1,12 @@
 local h = require("helpers")
+local render = require("eunoe.render")
 local view = require("eunoe.view")
 
 local reset = h.reset
 
 --- Render and return a selection helper over the rendered lines.
 local function rendered(turns, wrap)
-  local r = view.render(turns, { truncate = false, wrap = wrap })
+  local r = render.render(turns, { truncate = false, wrap = wrap })
   local function get(l)
     return r.lines[l]
   end
