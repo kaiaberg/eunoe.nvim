@@ -44,6 +44,19 @@ function M.reset()
   view.kept_mode, view.layout, view.zoom_next = nil, nil, nil
 end
 
+--- The folds of cut text: `{ first, last }` lines of each.
+---@param rendered eunoe.Rendered
+---@return integer[][]
+function M.folds(rendered)
+  local out = {}
+  for _, m in ipairs(rendered.messages) do
+    if m.fold then
+      out[#out + 1] = { m.fold, m.last }
+    end
+  end
+  return out
+end
+
 --- Show turns in the split, focused, in the "right" layout unless `o` says
 --- otherwise.
 ---@param turns eunoe.Turn[]

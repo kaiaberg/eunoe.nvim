@@ -5,32 +5,26 @@ local width_of = require("eunoe.text").width
 
 local M = {}
 
----@class eunoe.Fold
----@field first integer First folded line (1-based).
----@field last integer Last folded line.
----@field lines integer Lines hidden in the fold.
----@field latest boolean? Part of the newest reply.
----@field section integer Index into `sections`.
-
----@class eunoe.Heading
----@field line integer 1-based line of the heading.
+---@class eunoe.Message
 ---@field turn integer Turn number.
 ---@field role "prompt"|"reply"
+---@field line integer Its heading line (1-based).
+---@field first integer First line of its text.
+---@field last integer Last line of its text.
+---@field stop integer The blank line after it; its fold in one-line mode is `line` to `stop`.
+---@field fold integer? First line of its cut text, folded up to `last`.
+---@field source string[] Its original lines.
+---@field values table<string, string?> The values of its heading's template.
 ---@field icons { col: integer, text: string }[] The speaker's icon as virtual text, with its space: 0-based byte column and text.
 ---@field spans { [1]: integer, [2]: integer }[] Byte ranges of the heading's speaker-styled text.
----@field values table<string, string?> The template's values for this heading.
----@field last integer Last line of the message fold (the blank line after the message included).
----@field section integer Index into `sections`.
 
 ---@class eunoe.Rendered
 ---@field lines string[]
+---@field messages eunoe.Message[]
+---@field info table<integer, { message: integer, src: integer, skip: integer, delta: integer }> Line of a message's text → its message and where in the source it comes from.
 ---@field formats table<string, string> The heading template of each role.
 ---@field field_widths table<string, integer> Widest shown text of each template field, by the field's template text (one-line padding).
 ---@field heading_width integer Widest heading with its numbers padded, in columns (one-line padding).
----@field folds eunoe.Fold[]
----@field headings eunoe.Heading[]
----@field sections { turn: integer, role: "prompt"|"reply", first: integer, last: integer, text: string, lines: string[] }[]
----@field line_info table<integer, { section: integer, src: integer, skip: integer, delta: integer }> Rendered line → where its text comes from.
 
 local function is_fence(line)
   return line:match("^%s*```") or line:match("^%s*~~~")
@@ -128,7 +122,7 @@ local function wrap_line(line, width)
   return pieces
 end
 
---- Break the lines of a section longer than `width` into several lines,
+--- Break the lines of a message longer than `width` into several lines,
 --- leaving fenced code blocks and table rows alone.
 ---@param lines string[]
 ---@param width integer|false|nil No wrapping when false or nil.
@@ -236,7 +230,7 @@ local function merges(first)
     or (first:match("^ ? ? ?(%d+)[.)]%s") or "1") ~= "1"
 end
 
---- Render turns into lines, with folds for long sections.
+--- Render turns into lines and messages.
 ---@param turns eunoe.Turn[]
 ---@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, agent: string?, heading: eunoe.HeadingOpts?, icons: { prompt: string|false?, reply: string|false? }? }
 ---@return eunoe.Rendered
@@ -254,59 +248,50 @@ function M.render(turns, opts)
   }
   local out = {
     lines = {},
-    folds = {},
-    headings = {},
-    sections = {},
-    line_info = {},
-    names = names,
-    total = total,
+    messages = {},
+    info = {},
     formats = formats,
     field_widths = {},
     heading_width = 0,
   }
-  local lines = out.lines
-  local trunc = opts.truncate
+  local lines, messages = out.lines, out.messages
+  local limit = opts.truncate and opts.truncate.lines
   local function add(l)
     lines[#lines + 1] = l
   end
-  local function section(turn, role, text, latest)
+  local function message(turn, role, text)
     local values = M.heading_values(turn, role, names[role], icons[role], total)
     local chunks, widths = tpl.render(formats[role], values)
-    local plain, drawn = tpl.without_icons(chunks)
-    add(tpl.text(plain))
     for src, w in pairs(widths) do
       out.field_widths[src] = math.max(out.field_widths[src] or 0, w)
     end
-    local heading =
-      { line = #lines, turn = turn.n, role = role, icons = drawn, spans = tpl.spans(plain), values = values }
-    out.headings[#out.headings + 1] = heading
+    local plain, drawn = tpl.without_icons(chunks)
+    add(tpl.text(plain))
     local source = vim.split(text, "\n", { plain = true })
+    local m = {
+      turn = turn.n,
+      role = role,
+      line = #lines,
+      source = source,
+      values = values,
+      icons = drawn,
+      spans = tpl.spans(plain),
+    }
+    messages[#messages + 1] = m
     local body, info = M.wrap(source, opts.wrap)
     if merges(body[1]) then
       add("")
     end
-    local first = #lines + 1
-    out.sections[#out.sections + 1] =
-      { turn = turn.n, role = role, first = first, last = first + #body - 1, text = text, lines = source }
+    m.first, m.last = #lines + 1, #lines + #body
     for i, l in ipairs(body) do
       add(l)
-      out.line_info[#lines] = vim.tbl_extend("force", info[i], { section = #out.sections })
+      info[i].message = #messages
+      out.info[#lines] = info[i]
     end
-    if trunc and trunc.lines then
-      local keep = M.cut(body, trunc.lines)
-      if keep then
-        out.folds[#out.folds + 1] = {
-          first = first + keep,
-          last = first + #body - 1,
-          lines = #body - keep,
-          latest = latest or nil,
-          section = #out.sections,
-        }
-      end
-    end
+    local keep = limit and M.cut(body, limit)
+    m.fold = keep and m.first + keep or nil
     add("")
-    heading.section = #out.sections
-    heading.last = #lines
+    m.stop = #lines
   end
 
   if #turns == 0 then
@@ -317,21 +302,20 @@ function M.render(turns, opts)
     add(("_The last %d of %d turns. `:Eunoe all` shows all of them._"):format(#turns, opts.total))
     add("")
   end
-  for i, turn in ipairs(turns) do
-    local latest = i == #turns
+  for _, turn in ipairs(turns) do
     if turn.prompt then
-      section(turn, "prompt", turn.prompt, false)
+      message(turn, "prompt", turn.prompt)
     end
     local reply = turn.reply or "_(no reply)_"
     if turn.interrupted then
       reply = reply .. "\n\n_(interrupted)_"
     end
-    section(turn, "reply", reply, latest)
+    message(turn, "reply", reply)
   end
   -- Padding the numbers can make another heading the widest, so measure the
   -- padded headings, once all field widths are known.
-  for _, hd in ipairs(out.headings) do
-    local padded = tpl.text((tpl.render(formats[hd.role], hd.values, out.field_widths)))
+  for _, m in ipairs(messages) do
+    local padded = tpl.text((tpl.render(formats[m.role], m.values, out.field_widths)))
     out.heading_width = math.max(out.heading_width, width_of(padded))
   end
   return out
@@ -382,15 +366,15 @@ end
 --- The closed message fold, in one-line mode: the heading with its colors,
 --- then the start of the message.
 ---@param st table
----@param hd eunoe.Heading
+---@param m eunoe.Message
 ---@param width integer Columns for the whole line.
 ---@return [string, string][]
-function M.message_line(st, hd, width)
-  local sp = st.speakers[hd.role]
+function M.message_line(st, m, width)
+  local sp = st.speakers[m.role]
   local h = st.heading or {}
   local r = st.rendered
   local pad = h.pad ~= false and r.field_widths or nil
-  local chunks = tpl.render(r.formats[hd.role], hd.values, pad)
+  local chunks = tpl.render(r.formats[m.role], m.values, pad)
   local shown = width_of(tpl.text(chunks))
   if pad and shown < r.heading_width then
     chunks[#chunks + 1] = { text = string.rep(" ", r.heading_width - shown) }
@@ -403,7 +387,7 @@ function M.message_line(st, hd, width)
   for _, c in ipairs(chunks) do
     push(c.text, c.speaker and sp.hl or "EunoeOneline")
   end
-  local text = M.flatten(r.sections[hd.section].lines)
+  local text = M.flatten(m.source)
   if text ~= "" and width - used > 4 then
     push("  " .. clip(text, width - used - 2), "EunoeOneline")
   end
@@ -414,20 +398,14 @@ end
 --- fold hides.
 function M.foldtext()
   local st = M.state[vim.api.nvim_get_current_buf()]
-  local start = vim.v.foldstart
-  local hd = st and st.heading_at[start]
-  if hd then
+  local m = st and M.message_at(st.rendered, vim.v.foldstart)
+  if m and m.line == vim.v.foldstart then
     local width = vim.api.nvim_win_get_width(0)
-    if st.wrap then
-      width = math.min(width, st.wrap)
-    end
-    return M.message_line(st, hd, width)
+    return M.message_line(st, m, st.wrap and math.min(width, st.wrap) or width)
+  elseif m and m.fold == vim.v.foldstart then
+    return { { ("… %s more lines (za to expand)"):format(group(m.last - m.fold + 1)), "EunoeTruncated" } }
   end
-  local fold = st and st.fold_at[start]
-  if not fold then
-    return vim.fn.foldtext()
-  end
-  return { { ("… %s more lines (za to expand)"):format(group(fold.lines)), "EunoeTruncated" } }
+  return vim.fn.foldtext()
 end
 
 local function find_win(buf)
@@ -582,13 +560,10 @@ M.kept_mode = nil
 function M.set_level(win, name)
   local st = M.state[vim.api.nvim_win_get_buf(win)]
   vim.wo[win].foldlevel = M.MODES[name]
-  if st and name == "compact" and st.open_latest then
+  local latest = st and st.rendered.messages[#st.rendered.messages]
+  if name == "compact" and st and st.open_latest and latest and latest.fold then
     vim.api.nvim_win_call(win, function()
-      for _, f in ipairs(st.rendered.folds) do
-        if f.latest then
-          vim.cmd(("silent! %dfoldopen"):format(f.first))
-        end
-      end
+      vim.cmd(("silent! %dfoldopen"):format(latest.fold))
     end)
   end
 end
@@ -637,22 +612,24 @@ function M.mode(win)
   return st and st.mode or M.kept_mode or require("eunoe.config").options.view.mode
 end
 
---- The heading of the message at a line: the last one at or above it.
+--- The message at a line: the last one whose heading is at or above it.
 ---@param rendered eunoe.Rendered
 ---@param lnum integer
----@return eunoe.Heading?
-function M.heading_at(rendered, lnum)
-  local hs = rendered.headings
-  local lo, hi, found = 1, #hs, nil
+---@return eunoe.Message? message, integer? index
+function M.message_at(rendered, lnum)
+  local all = rendered.messages
+  local lo, hi = 1, #all
   while lo <= hi do
     local mid = math.floor((lo + hi) / 2)
-    if hs[mid].line <= lnum then
-      found, lo = hs[mid], mid + 1
+    if all[mid].line <= lnum then
+      lo = mid + 1
     else
       hi = mid - 1
     end
   end
-  return found
+  if hi > 0 then
+    return all[hi], hi
+  end
 end
 
 ---@class eunoe.Status
@@ -679,7 +656,7 @@ function M.status(buf)
   end
   local win = find_win(buf)
   local session = st.session or {}
-  local hd = win and M.heading_at(st.rendered, vim.api.nvim_win_get_cursor(win)[1])
+  local m = win and M.message_at(st.rendered, vim.api.nvim_win_get_cursor(win)[1])
   return {
     buf = buf,
     agent = session.label or session.reader or "Agent",
@@ -688,9 +665,9 @@ function M.status(buf)
     turns = #st.turns,
     total = st.total,
     mode = st.mode,
-    turn = hd and hd.turn,
-    role = hd and hd.role,
-    speaker = hd and st.rendered.names[hd.role],
+    turn = m and m.turn,
+    role = m and m.role,
+    speaker = m and st.names[m.role],
     loaded = st.loaded,
     zoomed = st.zoomed ~= false,
   }
@@ -710,13 +687,13 @@ end
 local function apply_folds(win, st)
   vim.api.nvim_win_call(win, function()
     vim.cmd("silent! normal! zE")
-    -- Truncation folds first: an Ex range inside a closed fold would
-    -- grow to the whole fold. The message folds then wrap around them.
-    for _, f in ipairs(st.rendered.folds) do
-      vim.cmd(("%d,%dfold"):format(f.first, f.last))
-    end
-    for _, hd in ipairs(st.rendered.headings) do
-      vim.cmd(("%d,%dfold"):format(hd.line, hd.last))
+    -- The cut text's fold first: an Ex range inside a closed fold would
+    -- grow to the whole fold. The message's fold then wraps around it.
+    for _, m in ipairs(st.rendered.messages) do
+      if m.fold then
+        vim.cmd(("%d,%dfold"):format(m.fold, m.last))
+      end
+      vim.cmd(("%d,%dfold"):format(m.line, m.stop))
     end
   end)
   M.set_level(win, st.mode)
@@ -765,13 +742,6 @@ end
 ---@field style "box"|"bar"? A box around each message (default) or a bar next to it.
 ---@field width integer? Columns of the box, from the left column's end.
 
---- Whether line `lnum` is the blank line that separates a message from the
---- next one (the box's bottom border).
-local function is_separator(rendered, hd, lnum)
-  local section = rendered.sections[hd.section]
-  return lnum == hd.last and section and lnum > section.last and rendered.lines[lnum] == ""
-end
-
 --- Color the headings' speaker parts (`{icon}`, `{name}` and `**bold**`
 --- spans, see `eunoe.heading`) and keep Markdown out of the rest of the
 --- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons. In box style, also the top border's fill
@@ -787,9 +757,9 @@ function M.decorate(buf, rendered, speakers, deco)
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   local box = deco.style ~= "bar"
   local width = deco.width or 60
-  for _, h in ipairs(rendered.headings) do
-    local sp = speakers[h.role]
-    local row = h.line - 1
+  for _, m in ipairs(rendered.messages) do
+    local sp = speakers[m.role]
+    local row = m.line - 1
     if box then
       -- ╭─ 38 · You ──────── (╭─ is in the statuscolumn)
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
@@ -798,8 +768,8 @@ function M.decorate(buf, rendered, speakers, deco)
         priority = 199,
       })
       -- `eol` text starts one column after the line: that's the space.
-      local used = 1 + width_of(rendered.lines[h.line])
-      for _, icon in ipairs(h.icons) do
+      local used = 1 + width_of(rendered.lines[m.line])
+      for _, icon in ipairs(m.icons) do
         used = used + width_of(icon.text)
       end
       local fill = math.max(1, width - used - 1)
@@ -808,20 +778,17 @@ function M.decorate(buf, rendered, speakers, deco)
         virt_text_pos = "eol",
         priority = 200,
       })
-      -- ╰──────  over the blank line after the message, or below the last one.
-      local bottom = string.rep("─", width)
-      -- The blank line after each message, the last one included, so the
-      -- border is always a buffer row: `G` and the window bottom show it.
-      if is_separator(rendered, h, h.last) then
-        vim.api.nvim_buf_set_extmark(buf, ns, h.last - 1, 0, {
-          virt_text = { { bottom, sp.hl } },
-          virt_text_pos = "overlay",
-          priority = 200,
-        })
-      end
+      -- ╰──────  over the blank line after each message, the last one
+      -- included, so the border is always a buffer row: `G` and the window
+      -- bottom show it.
+      vim.api.nvim_buf_set_extmark(buf, ns, m.stop - 1, 0, {
+        virt_text = { { string.rep("─", width), sp.hl } },
+        virt_text_pos = "overlay",
+        priority = 200,
+      })
     end
     -- Above Treesitter's colors and conceals (priority 100).
-    local line = rendered.lines[h.line]
+    local line = rendered.lines[m.line]
     vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { end_col = #line, hl_group = "EunoeHeading", priority = 150 })
     -- Nothing can undo a conceal, but a mark above it can conceal the
     -- character with itself.
@@ -833,14 +800,14 @@ function M.decorate(buf, rendered, speakers, deco)
         priority = 160,
       })
     end
-    for _, icon in ipairs(h.icons) do
+    for _, icon in ipairs(m.icons) do
       vim.api.nvim_buf_set_extmark(buf, ns, row, icon.col, {
         virt_text = { { icon.text, sp.hl } },
         virt_text_pos = "inline",
         priority = 200,
       })
     end
-    for _, s in ipairs(h.spans) do
+    for _, s in ipairs(m.spans) do
       vim.api.nvim_buf_set_extmark(buf, ns, row, s[1], { end_col = s[2], hl_group = sp.hl, priority = 200 })
     end
   end
@@ -871,17 +838,17 @@ function M.left_column(win, lnum, virtnum)
   if not st or not st.left then
     return ""
   end
-  local hd = virtnum >= 0 and M.heading_at(st.rendered, lnum)
-  if not hd or lnum > hd.last then
+  local m = virtnum >= 0 and M.message_at(st.rendered, lnum)
+  if not m then
     return "  "
   end
   local kind
-  if lnum == hd.line and virtnum == 0 then
+  if lnum == m.line and virtnum == 0 then
     local folded = vim.api.nvim_win_call(win, function()
       return vim.fn.foldclosed(lnum) == lnum
     end)
     kind = folded and "oneline" or "top"
-  elseif is_separator(st.rendered, hd, lnum) then
+  elseif lnum == m.stop then
     kind = "bottom"
   else
     kind = "body"
@@ -893,7 +860,7 @@ function M.left_column(win, lnum, virtnum)
   else
     text = M.LEFT.box[kind]
   end
-  return text, st.speakers[hd.role].hl
+  return text, st.speakers[m.role].hl
 end
 
 local function set_win_options(win, st)
@@ -922,49 +889,25 @@ local function set_win_options(win, st)
   wo.winhighlight = "Folded:EunoeFolded,WinBar:EunoeWinBar,WinBarNC:EunoeWinBar"
 end
 
---- Jump to the next (`dir` = 1) or previous (-1) turn.
+--- Jump to the next (`dir` = 1) or previous (-1) turn, or with a count that
+--- many turns.
 ---@param buf integer
 ---@param dir 1|-1
 function M.jump(buf, dir)
   local st = M.state[buf]
-  if not st then
-    return
-  end
   local row = vim.api.nvim_win_get_cursor(0)[1]
+  -- The first lines of the turns on that side, the nearest one first.
   local targets, last_turn = {}, nil
-  for _, h in ipairs(st.rendered.headings) do
-    if h.turn ~= last_turn then
-      targets[#targets + 1] = h.line
-      last_turn = h.turn
+  for _, m in ipairs(st and st.rendered.messages or {}) do
+    if m.turn ~= last_turn and (m.line - row) * dir > 0 then
+      table.insert(targets, dir > 0 and #targets + 1 or 1, m.line)
     end
+    last_turn = m.turn
   end
-  local count = vim.v.count1
-  local pick = row
-  for _ = 1, count do
-    local nxt
-    if dir > 0 then
-      for _, l in ipairs(targets) do
-        if l > pick then
-          nxt = l
-          break
-        end
-      end
-    else
-      for i = #targets, 1, -1 do
-        if targets[i] < pick then
-          nxt = targets[i]
-          break
-        end
-      end
-    end
-    if not nxt then
-      break
-    end
-    pick = nxt
-  end
-  if pick ~= row then
+  local target = targets[math.min(vim.v.count1, #targets)]
+  if target then
     vim.cmd("normal! m'")
-    vim.api.nvim_win_set_cursor(0, { pick, 0 })
+    vim.api.nvim_win_set_cursor(0, { target, 0 })
   end
 end
 
@@ -982,28 +925,28 @@ end
 function M.selected_text(rendered, get_line, l1, c1, l2, c2)
   local ranges = {}
   for l = l1, l2 do
-    local info = rendered.line_info[l]
+    local info = rendered.info[l]
     if info then
       local line = get_line(l)
       local s = math.max(l == l1 and c1 or 1, info.skip + 1)
       local e = math.min(l == l2 and c2 or #line, #line)
       local last = ranges[#ranges]
-      if last and last.section == info.section and last.src == info.src then
+      if last and last.message == info.message and last.src == info.src then
         if e >= s then
           last.e = e + info.delta
         end
       else
-        ranges[#ranges + 1] = { section = info.section, src = info.src, s = s + info.delta, e = e + info.delta }
+        ranges[#ranges + 1] = { message = info.message, src = info.src, s = s + info.delta, e = e + info.delta }
       end
     end
   end
-  local paragraphs, cur, section = {}, nil, nil
+  local paragraphs, cur, message = {}, nil, nil
   for _, r in ipairs(ranges) do
-    if r.section ~= section then
-      cur, section = {}, r.section
+    if r.message ~= message then
+      cur, message = {}, r.message
       paragraphs[#paragraphs + 1] = cur
     end
-    local src = rendered.sections[r.section].lines[r.src]
+    local src = rendered.messages[r.message].source[r.src]
     cur[#cur + 1] = r.e >= r.s and src:sub(r.s, r.e) or ""
   end
   local texts = vim.tbl_map(function(p)
@@ -1179,14 +1122,13 @@ end
 ---@param win integer
 ---@param st table
 local function place_cursor(win, st)
-  local headings = st.rendered.headings
-  local h = headings[#headings]
-  if not h then
+  local latest = st.rendered.messages[#st.rendered.messages]
+  if not latest then
     return
   end
   local top = end_top(win)
   vim.api.nvim_win_call(win, function()
-    vim.api.nvim_win_set_cursor(win, { math.max(h.line, top), 0 })
+    vim.api.nvim_win_set_cursor(win, { math.max(latest.line, top), 0 })
     vim.fn.winrestview({ topline = top })
   end)
 end
@@ -1196,15 +1138,14 @@ end
 --- lines by their message (heading line, blank line after the heading,
 --- bottom) or their number.
 local function anchor(rendered, lnum, col)
-  local info = rendered.line_info[lnum]
+  local info = rendered.info[lnum]
   if info then
     -- The source byte at `col` (0-based), or where the line's text starts.
-    return { section = info.section, src = info.src, col = math.max(col or 0, info.skip) + info.delta + 1 }
+    return { message = info.message, src = info.src, col = math.max(col or 0, info.skip) + info.delta + 1 }
   end
-  for i, hd in ipairs(rendered.headings) do
-    if lnum >= hd.line and lnum <= hd.last then
-      return { heading = i, offset = lnum - hd.line, bottom = lnum == hd.last }
-    end
+  local m, index = M.message_at(rendered, lnum)
+  if m then
+    return { message = index, offset = lnum - m.line, bottom = lnum == m.stop }
   end
   return { line = lnum }
 end
@@ -1212,25 +1153,21 @@ end
 --- The line (and 0-based column) of an anchor in a new rendering.
 ---@return integer lnum, integer col
 local function resolve(rendered, a)
-  local n = #rendered.lines
-  if a.section then
-    local sec = rendered.sections[a.section]
-    local best, col
-    for l = sec.first, sec.last do
-      local info = rendered.line_info[l]
-      if info and info.src == a.src and (not best or info.skip + info.delta + 1 <= a.col) then
-        best, col = l, math.max(info.skip, a.col - info.delta - 1)
-      end
-    end
-    return best or sec.first, col or 0
-  elseif a.heading then
-    local hd = rendered.headings[a.heading]
-    if not hd then
-      return n
-    end
-    return a.bottom and hd.last or math.min(hd.line + a.offset, hd.last), 0
+  if a.line then
+    return math.min(a.line, #rendered.lines), 0
   end
-  return math.min(a.line, n), 0
+  local m = rendered.messages[a.message]
+  if not a.src then
+    return a.bottom and m.stop or math.min(m.line + a.offset, m.stop), 0
+  end
+  local best, col
+  for l = m.first, m.last do
+    local info = rendered.info[l]
+    if info.src == a.src and (not best or info.skip + info.delta + 1 <= a.col) then
+      best, col = l, math.max(info.skip, a.col - info.delta - 1)
+    end
+  end
+  return best or m.first, col or 0
 end
 
 --- The view of the eunoe window, to restore after rendering at another
@@ -1239,12 +1176,10 @@ local function save_view(win, st)
   return vim.api.nvim_win_call(win, function()
     local view = vim.fn.winsaveview()
     local open = {}
-    for _, f in ipairs(st.rendered.folds) do
+    for i, m in ipairs(st.rendered.messages) do
       -- -1: open. Inside a closed message fold it can't be told; it stays
       -- as the mode makes it.
-      if vim.fn.foldclosed(f.first) == -1 then
-        open[f.section] = true
-      end
+      open[i] = m.fold and vim.fn.foldclosed(m.fold) == -1
     end
     return {
       cursor = anchor(st.rendered, view.lnum, view.col),
@@ -1256,9 +1191,9 @@ end
 
 local function restore_view(win, st, saved)
   vim.api.nvim_win_call(win, function()
-    for _, f in ipairs(st.rendered.folds) do
-      if saved.open[f.section] then
-        vim.cmd(("silent! %dfoldopen"):format(f.first))
+    for i, m in ipairs(st.rendered.messages) do
+      if m.fold and saved.open[i] then
+        vim.cmd(("silent! %dfoldopen"):format(m.fold))
       end
     end
     local lnum, col = resolve(st.rendered, saved.cursor)
@@ -1314,20 +1249,13 @@ local function draw(win)
   -- All boxes are as wide as the widest line (code and tables aren't
   -- wrapped), at least `wrap` and at most the window, plus one column.
   st.widest = 0
-  for lnum in pairs(rendered.line_info) do
+  for lnum in pairs(rendered.info) do
     local l = rendered.lines[lnum]
     if #l > st.widest or l:find("\t", 1, true) then
       st.widest = math.max(st.widest, width_of(l))
     end
   end
   _, st.box_width = widths(win_width, st.left, wrap_opt, st.widest)
-  st.fold_at, st.heading_at = {}, {}
-  for _, f in ipairs(rendered.folds) do
-    st.fold_at[f.first] = f
-  end
-  for _, hd in ipairs(rendered.headings) do
-    st.heading_at[hd.line] = hd
-  end
 
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, rendered.lines)
@@ -1712,6 +1640,7 @@ function M.show(turns, opts)
     session = opts.session,
     loaded = os.time(),
     agent = opts.agent,
+    names = { prompt = "You", reply = opts.agent or "Agent" },
     speakers = opts.speakers or { prompt = { hl = "EunoeUser" }, reply = { hl = "EunoeAgent" } },
     -- The options.
     heading = opts.heading,

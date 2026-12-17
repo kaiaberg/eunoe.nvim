@@ -51,7 +51,7 @@ end
 local function widest_text(buf)
   local st = view.state[buf]
   local w = 0
-  for lnum in pairs(st.rendered.line_info) do
+  for lnum in pairs(st.rendered.info) do
     local l = st.rendered.lines[lnum]
     if l ~= CODE then
       w = math.max(w, vim.fn.strdisplaywidth(l))
@@ -122,29 +122,29 @@ return {
       local win, buf = show({ mode = "compact" })
       local st = view.state[buf]
       -- The second reply is truncated; open it and put the cursor in it.
-      local fold = st.rendered.folds[#st.rendered.folds]
-      vim.cmd(fold.first .. "foldopen")
-      vim.api.nvim_win_set_cursor(win, { fold.first + 1, 12 })
+      local folds = h.folds(st.rendered)
+      local fold = folds[#folds][1]
+      vim.cmd(fold .. "foldopen")
+      vim.api.nvim_win_set_cursor(win, { fold + 1, 12 })
       vim.cmd("normal! zz")
       local function word_at_cursor()
         return vim.fn.expand("<cword>"), vim.api.nvim_win_get_cursor(win)[2]
       end
-      -- Source position of the cursor: its section and byte.
+      -- Source position of the cursor: its message and byte.
       local function source_pos()
         local s = view.state[buf]
         local c = vim.api.nvim_win_get_cursor(win)
-        local info = s.rendered.line_info[c[1]]
-        return info.section, info.src, c[2] + info.delta
+        local info = s.rendered.info[c[1]]
+        return info.message, info.src, c[2] + info.delta
       end
       local before = { source_pos() }
       h.eq(word_at_cursor(), "word")
       vim.api.nvim_win_set_width(win, 50)
       settle()
       h.eq({ source_pos() }, before, "same source position")
-      local new = view.state[buf].rendered.folds[#view.state[buf].rendered.folds]
-      h.eq(vim.fn.foldclosed(new.first), -1, "the opened fold is still open")
-      local first = view.state[buf].rendered.folds[1]
-      h.truthy(vim.fn.foldclosed(first.first) ~= -1, "the others stay closed")
+      folds = h.folds(view.state[buf].rendered)
+      h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "the opened fold is still open")
+      h.truthy(vim.fn.foldclosed(folds[1][1]) ~= -1, "the others stay closed")
     end)
   end,
   ["zoom: wider, prose still at wrap, boxes fit the code; back to the width before"] = function()
@@ -210,7 +210,7 @@ return {
     with_columns(200, function()
       local _, buf = show({ truncate = false })
       h.eq(view.state[buf].mode, "compact")
-      h.eq(view.state[buf].rendered.folds, {})
+      h.eq(h.folds(view.state[buf].rendered), {})
       view.close()
     end)
   end,
@@ -418,7 +418,7 @@ return {
     with_columns(200, function()
       local win, buf = show({ layout = "top" })
       vim.api.nvim_win_set_cursor(win, { 7, 0 })
-      local section = view.state[buf].rendered.line_info[7].section
+      local message = view.state[buf].rendered.info[7].message
       view.toggle_layout(win)
       local new, same_buf = view.current()
       h.truthy(new and new ~= win, "a new window")
@@ -427,8 +427,8 @@ return {
       h.eq(vim.api.nvim_win_get_width(new), 83, "the column, as wide as the text")
       h.eq(vim.wo[new].winfixwidth, true)
       h.eq(#vim.api.nvim_tabpage_list_wins(0), 2, "the old window is closed")
-      local at = view.state[buf].rendered.line_info[vim.api.nvim_win_get_cursor(new)[1]]
-      h.eq(at.section, section, "the cursor stays in its message")
+      local at = view.state[buf].rendered.info[vim.api.nvim_win_get_cursor(new)[1]]
+      h.eq(at.message, message, "the cursor stays in its message")
       view.toggle_layout(new)
       local back = view.current()
       h.eq(view.state[buf].layout, "top")

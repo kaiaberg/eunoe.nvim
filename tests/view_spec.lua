@@ -66,37 +66,31 @@ return {
   ["wrap: width counts display cells, not bytes"] = function()
     h.eq(view.wrap({ "äöü äöü äöü" }, 7), { "äöü äöü", "äöü" })
   end,
-  ["render: wrapped paragraphs can be truncated; sections keep the original text"] = function()
+  ["render: wrapped paragraphs can be truncated; messages keep the original text"] = function()
     local para = string.rep("word ", 100) -- one 500-character line
     local r = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 }, wrap = 40 })
-    h.eq(#r.folds, 1)
-    h.eq(r.sections[2].text, para)
+    h.eq(#h.folds(r), 1)
+    h.eq(r.messages[2].source, { para })
     for _, l in ipairs(r.lines) do
       h.truthy(#l <= 40, "line too long: " .. l)
     end
     local plain = view.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 } })
-    h.eq(#plain.folds, 0, "one long line can't be folded without wrapping")
+    h.eq(#h.folds(plain), 0, "one long line can't be folded without wrapping")
   end,
   ["render: headings, blank lines, no fold without truncation"] = function()
     local r = view.render({ { n = 1, prompt = "Hi", reply = "Hello\nthere" } }, { truncate = false })
     h.eq(r.lines, { "#1/1 · You", "Hi", "", "#1/1 · Agent", "Hello", "there", "" })
-    local got = vim.tbl_map(function(x)
-      return { line = x.line, turn = x.turn, role = x.role, last = x.last, section = x.section }
-    end, r.headings)
-    h.eq(got, {
-      { line = 1, turn = 1, role = "prompt", last = 3, section = 1 },
-      { line = 4, turn = 1, role = "reply", last = 7, section = 2 },
-    })
-    h.eq(r.folds, {})
-    h.eq(
-      r.sections[2],
-      { turn = 1, role = "reply", first = 5, last = 6, text = "Hello\nthere", lines = { "Hello", "there" } }
-    )
+    local got = vim.tbl_map(function(m)
+      return { m.turn, m.role, m.line, m.first, m.last, m.stop }
+    end, r.messages)
+    h.eq(got, { { 1, "prompt", 1, 2, 2, 3 }, { 1, "reply", 4, 5, 6, 7 } })
+    h.eq(h.folds(r), {})
+    h.eq(r.messages[2].source, { "Hello", "there" })
   end,
   ["render: note when older turns are left out"] = function()
     local r = view.render({ { n = 9, prompt = "Hi", reply = "Yo" } }, { truncate = false, total = 9 })
     h.eq(r.lines[1], "_The last 1 of 9 turns. `:Eunoe all` shows all of them._")
-    h.eq(r.headings[1].line, 3)
+    h.eq(r.messages[1].line, 3)
   end,
   ["render: no prompt, no reply, interrupted, empty"] = function()
     local r = view.render(
@@ -118,20 +112,19 @@ return {
     })
     h.eq(view.render({}, { truncate = false }).lines, { "_No conversation yet._" })
   end,
-  ["render: folds per section, the hidden line count, latest marked"] = function()
+  ["render: folds of long messages"] = function()
     local r = view.render(TURNS, { truncate = { lines = 4 } })
     -- The one-line prompt isn't folded; the two long replies and the
     -- six-line prompt are.
-    h.eq(#r.folds, 3)
-    local reply = r.sections[2]
-    h.eq(r.folds[1], { first = reply.first + 4, last = reply.last, lines = 6, section = 2 })
-    h.eq(r.folds[2].lines, 2, "six-line prompt")
-    h.eq(r.folds[3].latest, true)
-    h.eq(r.folds[1].latest, nil)
+    h.eq(h.folds(r), {
+      { r.messages[2].first + 4, r.messages[2].first + 9 },
+      { r.messages[3].first + 4, r.messages[3].first + 5 },
+      { r.messages[4].first + 4, r.messages[4].first + 9 },
+    })
   end,
   ["render: no folds without a line limit, text wraps at the width given"] = function()
     local r = view.render({ { n = 1, prompt = "x", reply = string.rep("word ", 20) } }, { truncate = false, wrap = 20 })
-    h.eq(r.folds, {})
+    h.eq(h.folds(r), {})
     for _, l in ipairs(r.lines) do
       h.truthy(vim.fn.strdisplaywidth(l) <= 20, "wrapped: " .. l)
     end
@@ -147,13 +140,13 @@ return {
     h.eq(vim.bo[buf].modifiable, false)
     h.eq(vim.api.nvim_win_get_width(win), 60)
     local st = view.state[buf]
-    local folds = st.rendered.folds
+    local folds = h.folds(st.rendered)
     vim.api.nvim_win_call(win, function()
-      h.eq(vim.fn.foldclosed(folds[1].first), folds[1].first, "older reply folded")
-      h.eq(vim.fn.foldclosed(folds[#folds].first), -1, "newest reply open")
-      h.eq(vim.fn.foldclosed(folds[2].first), folds[2].first, "long prompt folded")
+      h.eq(vim.fn.foldclosed(folds[1][1]), folds[1][1], "older reply folded")
+      h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "newest reply open")
+      h.eq(vim.fn.foldclosed(folds[2][1]), folds[2][1], "long prompt folded")
     end)
-    h.eq(vim.api.nvim_win_get_cursor(win)[1], st.rendered.headings[#st.rendered.headings].line)
+    h.eq(vim.api.nvim_win_get_cursor(win)[1], st.rendered.messages[#st.rendered.messages].line)
     view.close()
     h.eq(#vim.api.nvim_tabpage_list_wins(0), 1)
     h.eq(vim.api.nvim_get_current_win(), prev)
@@ -164,9 +157,9 @@ return {
     local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(long(30), "\n") } }, {
       truncate = { lines = 4, open_latest = false },
     })
-    local f = view.state[buf].rendered.folds[1]
+    local fold = h.folds(view.state[buf].rendered)[1]
     local text = vim.api.nvim_win_call(win, function()
-      return vim.fn.foldtextresult(f.first)
+      return vim.fn.foldtextresult(fold[1])
     end)
     h.eq(text, "… 26 more lines (za to expand)")
     reset()
@@ -232,7 +225,7 @@ return {
       turns[#turns + 1] = { n = n, prompt = "p" .. n, reply = "r" .. n }
     end
     local function first_heading(r)
-      return r.lines[r.headings[1].line]
+      return r.lines[r.messages[1].line]
     end
     local fmt = { format = "{n} / {total} · {name}" }
     h.eq(first_heading(view.render(turns, { truncate = false, heading = fmt })), "1 / 3 · You")
@@ -289,7 +282,7 @@ return {
       h.eq(second(merging), "", merging)
     end
     local r = view.render({ { n = 1, reply = "---\nmore" } }, { truncate = false })
-    h.eq(r.sections[1].first, 3, "the message starts after the blank line")
+    h.eq(r.messages[1].first, 3, "the message starts after the blank line")
   end,
   ["oneline: pad lines up the fields and the messages, pad = false doesn't"] = function()
     local turns = {
@@ -302,7 +295,7 @@ return {
       return vim.fn.join(
         vim.tbl_map(function(c)
           return c[1]
-        end, view.message_line(st, st.rendered.headings[i], 80)),
+        end, view.message_line(st, st.rendered.messages[i], 80)),
         ""
       )
     end
@@ -333,7 +326,7 @@ return {
           row = row .. c[1]
         end
         return vim.fn.strdisplaywidth(row:sub(1, row:find("TEXT") - 1))
-      end, r.headings)
+      end, r.messages)
     end
     local turns = {
       { n = 9, prompt = "TEXT", reply = "TEXT", model = "a-long-model-name" },
@@ -347,7 +340,7 @@ return {
       heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
     })
     local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
-    h.eq(view.message_line(st, r.headings[2], 90)[3][1], "5")
+    h.eq(view.message_line(st, r.messages[2], 90)[3][1], "5")
   end,
   ["clock: local time today, with the date before"] = function()
     local t = view.epoch("2026-11-11T09:30:00.123Z")
@@ -433,7 +426,7 @@ return {
     local st = view.state[buf]
     local row = table.concat(vim.tbl_map(function(c)
       return c[1]
-    end, view.message_line(st, st.rendered.headings[1], 40)))
+    end, view.message_line(st, st.rendered.messages[1], 40)))
     h.truthy(row:find("^#1/2 · You · " .. clock .. "  "), row)
     h.truthy(vim.fn.strdisplaywidth(row) <= 40, row)
     reset()
@@ -480,16 +473,16 @@ return {
     local win, buf =
       show(TURNS, { speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent" } } })
     local st = view.state[buf]
-    local hd = st.rendered.headings
+    local hd = st.rendered.messages
     -- The first reply, inside its text.
     vim.api.nvim_win_set_cursor(win, { hd[2].line + 3, 0 })
     vim.cmd("normal o")
     h.eq(vim.wo[win].foldlevel, view.ONELINE)
     st = view.state[buf]
-    hd = st.rendered.headings
+    hd = st.rendered.messages
     for _, x in ipairs(hd) do
       h.eq(vim.fn.foldclosed(x.line), x.line, "message folded")
-      h.eq(vim.fn.foldclosedend(x.line), x.last)
+      h.eq(vim.fn.foldclosedend(x.line), x.stop)
     end
     h.eq(vim.fn.foldclosed(vim.fn.line(".")), hd[2].line, "cursor on the same message")
     local text = vim.fn.foldtextresult(hd[1].line)
@@ -506,9 +499,9 @@ return {
     vim.cmd("normal p")
     h.eq(vim.wo[win].foldlevel, view.COMPACT)
     h.eq(vim.fn.line("."), hd[3].line, "back on the same message")
-    local folds = view.state[buf].rendered.folds
-    h.eq(vim.fn.foldclosed(folds[1].first), folds[1].first, "truncation folds closed again")
-    h.eq(vim.fn.foldclosed(folds[#folds].first), -1, "newest reply open again")
+    local folds = h.folds(view.state[buf].rendered)
+    h.eq(vim.fn.foldclosed(folds[1][1]), folds[1][1], "truncation folds closed again")
+    h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "newest reply open again")
     reset()
   end,
   ["oneline: the mode survives a reload, zR and zM included"] = function()
@@ -538,7 +531,7 @@ return {
     vim.cmd("normal O")
     h.eq(view.mode(win), "expanded")
     local buf = vim.api.nvim_win_get_buf(win)
-    for _, hd in ipairs(view.state[buf].rendered.headings) do
+    for _, hd in ipairs(view.state[buf].rendered.messages) do
       h.eq(vim.fn.foldclosed(hd.line), -1, "everything open")
     end
     vim.cmd("normal O")
@@ -564,11 +557,11 @@ return {
   ["modes: compact renders cut lines, the rest is open in the other modes"] = function()
     reset()
     local win, buf = show(TURNS)
-    h.truthy(#view.state[buf].rendered.folds > 0, "compact folds")
+    h.truthy(#h.folds(view.state[buf].rendered) > 0, "compact folds")
     vim.cmd("normal O")
-    h.eq(#view.state[buf].rendered.folds, 0, "expanded has no cut text")
+    h.eq(#h.folds(view.state[buf].rendered), 0, "expanded has no cut text")
     vim.cmd("normal p")
-    h.truthy(#view.state[buf].rendered.folds > 0, "back to compact folds the text again")
+    h.truthy(#h.folds(view.state[buf].rendered) > 0, "back to compact folds the text again")
     reset()
   end,
   ["modes: the cycle key, and view.mode for the first open"] = function()
@@ -603,13 +596,13 @@ return {
     h.truthy(not pcall(eunoe.mode, "folded"), "unknown mode")
     reset()
   end,
-  ["heading_at: the message at a line"] = function()
+  ["message_at: the message at a line"] = function()
     local r = view.render(TURNS, { truncate = false, total = 3 })
-    h.eq(view.heading_at(r, 1), nil, "the note above the first heading")
-    local hd = r.headings
-    h.eq(view.heading_at(r, hd[1].line), hd[1])
-    h.eq(view.heading_at(r, hd[2].line - 1), hd[1], "the gap belongs to the message above")
-    h.eq(view.heading_at(r, hd[4].line + 3), hd[4])
+    h.eq(view.message_at(r, 1), nil, "the note above the first heading")
+    local hd = r.messages
+    h.eq((view.message_at(r, hd[1].line)), hd[1])
+    h.eq((view.message_at(r, hd[2].line - 1)), hd[1], "the gap belongs to the message above")
+    h.eq((view.message_at(r, hd[4].line + 3)), hd[4])
   end,
   ["status: b:eunoe_status and User EunoeStatus follow the cursor and the mode"] = function()
     reset()
@@ -627,7 +620,7 @@ return {
     h.eq({ st.turn, st.role, st.speaker }, { 2, "reply", "Agent" }, "the cursor starts on the newest reply")
     h.eq(events[#events], st)
     local n = #events
-    local hd = view.state[buf].rendered.headings
+    local hd = view.state[buf].rendered.messages
     vim.api.nvim_win_set_cursor(win, { hd[1].line, 0 })
     vim.api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
     h.eq({ vim.b[buf].eunoe_status.turn, vim.b[buf].eunoe_status.role }, { 1, "prompt" })
@@ -656,7 +649,7 @@ return {
     local prev = vim.api.nvim_get_current_win()
     local win, buf = show(TURNS, { focus = false })
     h.eq(vim.api.nvim_get_current_win(), prev)
-    local hd = view.state[buf].rendered.headings
+    local hd = view.state[buf].rendered.messages
     h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[#hd].line, "the split's cursor is on the newest reply")
     reset()
   end,
@@ -724,12 +717,18 @@ return {
   ["keys: ]] and [[ jump between turns, q closes"] = function()
     reset()
     local win, buf = show(TURNS, { truncate = false })
-    local hd = view.state[buf].rendered.headings
+    local hd = view.state[buf].rendered.messages
     vim.api.nvim_win_set_cursor(win, { 1, 0 })
     vim.cmd("normal ]]")
     h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[3].line, "next turn's prompt")
     vim.cmd("normal [[")
     h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[1].line)
+    local last = vim.api.nvim_buf_line_count(buf)
+    vim.api.nvim_win_set_cursor(win, { last, 0 })
+    vim.cmd("normal 2[[")
+    h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[1].line, "a count")
+    vim.cmd("normal 9]]")
+    h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[3].line, "a count past the end goes to the last turn")
     vim.cmd("normal q")
     h.eq(#vim.api.nvim_tabpage_list_wins(0), 1)
   end,
