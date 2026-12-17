@@ -3,21 +3,8 @@ local autoclose = require("eunoe.autoclose")
 local draw = require("eunoe.draw")
 local format = require("eunoe.format")
 local render = require("eunoe.render")
-local text = require("eunoe.text")
 local state = require("eunoe.state")
 local view = require("eunoe.view")
-
-local function lines_of(text)
-  return vim.split(text, "\n", { plain = true })
-end
-
-local function long(n, prefix)
-  local out = {}
-  for i = 1, n do
-    out[i] = (prefix or "line ") .. i .. " " .. string.rep("x", 40)
-  end
-  return out
-end
 
 local reset = h.reset
 
@@ -27,118 +14,11 @@ local function show(turns, extra)
 end
 
 local TURNS = {
-  { n = 1, prompt = "First?", reply = table.concat(long(10, "a"), "\n") },
-  { n = 2, prompt = table.concat(long(6, "p"), "\n"), reply = table.concat(long(10, "b"), "\n") },
+  { n = 1, prompt = "First?", reply = table.concat(h.long(10, "a"), "\n") },
+  { n = 2, prompt = table.concat(h.long(6, "p"), "\n"), reply = table.concat(h.long(10, "b"), "\n") },
 }
 
 return {
-  ["cut: short text isn't folded"] = function()
-    h.eq(text.cut({ "short", "text" }, 4), nil)
-    h.eq(text.cut(long(4), 4), nil, "exactly the limit")
-  end,
-  ["cut: keeps the first `limit` lines"] = function()
-    h.eq(text.cut(long(10), 4), 4)
-  end,
-  ["cut: a fence the cut splits moves before it, when there's text before it"] = function()
-    local l = { "intro", "```lua", "x = 1", "y = 2", "z = 3", "```", "after" }
-    h.eq(text.cut(l, 3), 1)
-    h.eq(text.cut(l, 2), 1)
-  end,
-  ["cut: a message that starts with a fence shows the first lines of it"] = function()
-    local l = { "```", "a", "b", "c", "d", "```", "after" }
-    h.eq(text.cut(l, 3), 3)
-    h.eq(text.cut({ "```", "a", "unclosed" }, 2), 2)
-  end,
-  ["cut: a fence that closes within the limit isn't split"] = function()
-    h.eq(text.cut({ "a", "```", "x", "```", "b", "c" }, 4), 4)
-  end,
-  ["cut: nothing to fold when only blank lines remain"] = function()
-    h.eq(text.cut({ "x", "", "  " }, 1), nil)
-  end,
-  ["wrap: breaks long lines at spaces"] = function()
-    h.eq(text.wrap({ "one two three four five", "short" }, 10), { "one two", "three four", "five", "short" })
-  end,
-  ["wrap: list items indent their continuation, quotes repeat >"] = function()
-    h.eq(text.wrap({ "- alpha beta gamma delta" }, 12), { "- alpha beta", "  gamma", "  delta" })
-    h.eq(text.wrap({ "  12. alpha beta gamma" }, 14), { "  12. alpha", "      beta", "      gamma" })
-    h.eq(text.wrap({ "> alpha beta gamma" }, 10), { "> alpha", "> beta", "> gamma" })
-  end,
-  ["wrap: leaves code blocks, tables and long words alone"] = function()
-    local code = { "```", "local x = 'a very long line of code that must not be broken'", "```" }
-    h.eq(text.wrap(code, 10), code)
-    h.eq(text.wrap({ "| a long | table row |" }, 5), { "| a long | table row |" })
-    h.eq(text.wrap({ "see https://example.com/a/very/long/url" }, 10), { "see", "https://example.com/a/very/long/url" })
-  end,
-  ["wrap: width counts display cells, not bytes"] = function()
-    h.eq(text.wrap({ "äöü äöü äöü" }, 7), { "äöü äöü", "äöü" })
-  end,
-  ["render: wrapped paragraphs can be truncated; messages keep the original text"] = function()
-    local para = string.rep("word ", 100) -- one 500-character line
-    local r = render.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 }, wrap = 40 })
-    h.eq(#h.folds(r), 1)
-    h.eq(r.messages[2].source, { para })
-    for _, l in ipairs(r.lines) do
-      h.truthy(#l <= 40, "line too long: " .. l)
-    end
-    local plain = render.render({ { n = 1, prompt = "x", reply = para } }, { truncate = { lines = 2 } })
-    h.eq(#h.folds(plain), 0, "one long line can't be folded without wrapping")
-  end,
-  ["render: headings, blank lines, no fold without truncation"] = function()
-    local r = render.render({ { n = 1, prompt = "Hi", reply = "Hello\nthere" } }, { truncate = false })
-    h.eq(r.lines, { "#1/1 · You", "Hi", "", "#1/1 · Agent", "Hello", "there", "" })
-    local got = vim.tbl_map(function(m)
-      return { m.turn, m.role, m.line, m.first, m.last, m.stop }
-    end, r.messages)
-    h.eq(got, { { 1, "prompt", 1, 2, 2, 3 }, { 1, "reply", 4, 5, 6, 7 } })
-    h.eq(h.folds(r), {})
-    h.eq(r.messages[2].source, { "Hello", "there" })
-  end,
-  ["render: note when older turns are left out"] = function()
-    local r = render.render({ { n = 9, prompt = "Hi", reply = "Yo" } }, { truncate = false, total = 9 })
-    h.eq(r.lines[1], "_The last 1 of 9 turns. `:Eunoe all` shows all of them._")
-    h.eq(r.messages[1].line, 3)
-  end,
-  ["render: no prompt, no reply, interrupted, empty"] = function()
-    local r = render.render(
-      { { n = 1, reply = "Orphan" }, { n = 2, prompt = "Go", interrupted = true } },
-      { truncate = false }
-    )
-    h.eq(r.lines, {
-      "#1/2 · Agent",
-      "Orphan",
-      "",
-      "#2/2 · You",
-      "Go",
-      "",
-      "#2/2 · Agent",
-      "_(no reply)_",
-      "",
-      "_(interrupted)_",
-      "",
-    })
-    h.eq(render.render({}, { truncate = false }).lines, { "_No conversation yet._" })
-  end,
-  ["render: folds of long messages"] = function()
-    local r = render.render(TURNS, { truncate = { lines = 4 } })
-    -- The one-line prompt isn't folded; the two long replies and the
-    -- six-line prompt are.
-    h.eq(h.folds(r), {
-      { r.messages[2].first + 4, r.messages[2].first + 9 },
-      { r.messages[3].first + 4, r.messages[3].first + 5 },
-      { r.messages[4].first + 4, r.messages[4].first + 9 },
-    })
-  end,
-  ["render: no folds without a line limit, text wraps at the width given"] = function()
-    local r = render.render(
-      { { n = 1, prompt = "x", reply = string.rep("word ", 20) } },
-      { truncate = false, wrap = 20 }
-    )
-    h.eq(h.folds(r), {})
-    for _, l in ipairs(r.lines) do
-      h.truthy(vim.fn.strdisplaywidth(l) <= 20, "wrapped: " .. l)
-    end
-    h.truthy(#r.lines > 5, "the reply wrapped over several lines")
-  end,
   ["show: a read-only Markdown split with closed folds"] = function()
     reset()
     local prev = vim.api.nvim_get_current_win()
@@ -163,7 +43,7 @@ return {
   end,
   ["show: fold text says how much is hidden"] = function()
     reset()
-    local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(long(30), "\n") } }, {
+    local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(h.long(30), "\n") } }, {
       truncate = { lines = 4, open_latest = false },
     })
     local fold = h.folds(state.bufs[buf].rendered)[1]
@@ -181,14 +61,6 @@ return {
     h.eq(buf2, buf1)
     h.eq(vim.api.nvim_buf_get_lines(buf2, 0, 1, false)[1], "#1/1 · You")
     reset()
-  end,
-  ["render: the agent's heading name, Agent by default"] = function()
-    local r = render.render(
-      { { n = 3, prompt = "Hi", reply = "Hello" } },
-      { truncate = false, speakers = h.speakers("Claude") }
-    )
-    h.eq(r.lines[1], "#3/3 · You")
-    h.eq(r.lines[4], "#3/3 · Claude")
   end,
   ["show: the speakers' parts of a heading are colored, the rest is plain"] = function()
     reset()
@@ -229,71 +101,6 @@ return {
     end
     h.eq(got, { { 0, 2, 3, "[" }, { 0, 7, 8, "]" } }, "concealed with themselves")
     reset()
-  end,
-  ["render: the heading format comes from the options"] = function()
-    local turns = {}
-    for n = 1, 3 do
-      turns[#turns + 1] = { n = n, prompt = "p" .. n, reply = "r" .. n }
-    end
-    local function first_heading(r)
-      return r.lines[r.messages[1].line]
-    end
-    local fmt = { format = "{n} / {total} · {name}" }
-    h.eq(first_heading(render.render(turns, { truncate = false, heading = fmt })), "1 / 3 · You")
-    local shown = render.render({ turns[3] }, { truncate = false, heading = fmt, total = 3 })
-    h.eq(first_heading(shown), "3 / 3 · You", "the total counts every turn, also when only the last are shown")
-  end,
-  ["render: the reply's duration, model and tokens, and the prompt's time"] = function()
-    local turn = {
-      n = 1,
-      prompt = "Hi",
-      reply = "Yo",
-      time = "2026-11-11T09:30:00Z",
-      reply_time = "2026-11-11T09:33:00Z",
-      duration_ms = 192000,
-      model = "claude-opus-5-5",
-      input_tokens = 21200,
-      output_tokens = 240,
-    }
-    local r = render.render({ turn }, {
-      truncate = false,
-      speakers = h.speakers("Claude"),
-      heading = { format = "{time} · {duration} · {model} · {input} in · {output} out" },
-    })
-    h.eq(r.lines[1], format.clock("2026-11-11T09:30:00Z"))
-    h.eq(r.lines[4], format.clock("2026-11-11T09:33:00Z") .. " · 3m 12s · opus-5-5 · 21.2k in · 240 out")
-    turn.model = "other-model"
-    r = render.render({ turn }, { truncate = false, speakers = h.speakers("Claude"), heading = { format = "{model}" } })
-    h.eq(r.lines[4], "other-model", "only the agent's own name goes")
-  end,
-  ["duration and tokens: how long, how many"] = function()
-    h.eq({ format.duration(45000), format.duration(192000), format.duration(3900000), format.duration(nil) }, {
-      "45s",
-      "3m 12s",
-      "1h 05m",
-      nil,
-    })
-    h.eq({ format.tokens(240), format.tokens(21200), format.tokens(123456), format.tokens(1300000) }, {
-      "240",
-      "21.2k",
-      "123k",
-      "1.3M",
-    })
-  end,
-  ["render: a blank line after the heading where the message would merge with it"] = function()
-    local function second(reply)
-      return render.render({ { n = 1, reply = reply } }, { truncate = false }).lines[2]
-    end
-    h.eq(second("Text"), "Text")
-    h.eq(second("- item"), "- item")
-    h.eq(second("1. first"), "1. first")
-    h.eq(second("```lua\nx\n```"), "```lua")
-    h.eq(second("| a | b |\n|---|---|"), "| a | b |")
-    for _, merging in ipairs({ "---", "===", "    code()", "\tcode()", "3. third" }) do
-      h.eq(second(merging), "", merging)
-    end
-    local r = render.render({ { n = 1, reply = "---\nmore" } }, { truncate = false })
-    h.eq(r.messages[1].first, 3, "the message starts after the blank line")
   end,
   ["oneline: pad lines up the fields and the messages, pad = false doesn't"] = function()
     local turns = {
@@ -353,14 +160,6 @@ return {
     })
     local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
     h.eq(draw.message_line(st, r.messages[2], 90)[3][1], "5")
-  end,
-  ["clock: local time today, with the date before"] = function()
-    local t = format.epoch("2026-11-11T09:30:00.123Z")
-    h.eq(t, 1794389400)
-    h.eq(format.clock("2026-11-11T09:30:00Z", t + 60), os.date("%H:%M", t))
-    h.eq(format.clock("2026-11-11T09:30:00Z", t + 3 * 86400), os.date("%b %d %H:%M", t))
-    h.eq(format.clock("yesterday"), nil)
-    h.eq(format.clock(nil), nil)
   end,
   ["show: the left column, box style and bar style"] = function()
     reset()
@@ -474,12 +273,6 @@ return {
       h.truthy(vim.fn.strdisplaywidth(l) <= 40 - 3, "too wide: " .. l)
     end
     reset()
-  end,
-  ["flatten: one line, without fences and Markdown markers"] = function()
-    h.eq(
-      text.flatten({ "## Plan", "", "> quoted  text", "```lua", "x = 1", "```", "- item" }),
-      "Plan quoted text x = 1 - item"
-    )
   end,
   ["oneline: o folds every message to one line and back, the cursor stays"] = function()
     reset()
@@ -607,14 +400,6 @@ return {
     h.eq(vim.fn.getcompletion("Eunoe m", "cmdline"), { "mode" })
     h.truthy(not pcall(eunoe.mode, "folded"), "unknown mode")
     reset()
-  end,
-  ["message_at: the message at a line"] = function()
-    local r = render.render(TURNS, { truncate = false, total = 3 })
-    h.eq(render.message_at(r, 1), nil, "the note above the first heading")
-    local hd = r.messages
-    h.eq((render.message_at(r, hd[1].line)), hd[1])
-    h.eq((render.message_at(r, hd[2].line - 1)), hd[1], "the gap belongs to the message above")
-    h.eq((render.message_at(r, hd[4].line + 3)), hd[4])
   end,
   ["status: b:eunoe_status and User EunoeStatus follow the cursor and the mode"] = function()
     reset()

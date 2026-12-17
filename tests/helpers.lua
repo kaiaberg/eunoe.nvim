@@ -24,6 +24,15 @@ function M.lines(name)
   return vim.fn.readfile(M.fixture(name))
 end
 
+--- `n` numbered lines of 40-odd characters.
+function M.long(n, prefix)
+  local out = {}
+  for i = 1, n do
+    out[i] = (prefix or "line ") .. i .. " " .. string.rep("x", 40)
+  end
+  return out
+end
+
 --- Run the loop until `done()` is true or the timeout passes.
 function M.wait(done, ms)
   M.truthy(vim.wait(ms or 2000, done, 5), "timed out")
