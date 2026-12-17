@@ -356,6 +356,30 @@ return {
     h.eq(state.mode(), "compact", "p from expanded: compact")
     reset()
   end,
+  ["modes: switching at the end leaves no empty rows under it"] = function()
+    reset()
+    local turns = {}
+    for i = 1, 20 do
+      turns[i] = { n = i, prompt = "Question", reply = table.concat(h.long(10, "a"), "\n") }
+    end
+    turns[21] = { n = 21, prompt = "Last?", reply = "Short" }
+    local win, buf = show(turns)
+    for _, key in ipairs({ "O", "p", "o", "O", "o", "p", "zR", "zM", "zr", "zr", "zm", "zm" }) do
+      vim.cmd("normal " .. key)
+      local messages = state.bufs[buf].rendered.messages
+      local last = messages[#messages]
+      h.truthy(vim.fn.line(".") >= last.line, key .. ": the cursor is on the last message")
+      local top = vim.fn.line("w0")
+      local rows = vim.api.nvim_win_text_height(win, { start_row = top - 1 }).all
+      h.truthy(rows >= vim.fn.winheight(win), key .. ": empty rows, only " .. rows .. " filled")
+    end
+    -- Away from the end, the message goes to the top.
+    vim.cmd("normal p")
+    vim.api.nvim_win_set_cursor(win, { state.bufs[buf].rendered.messages[5].line, 0 })
+    vim.cmd("normal O")
+    h.eq(vim.fn.line("w0"), state.bufs[buf].rendered.messages[5].line, "the message is at the top")
+    reset()
+  end,
   ["modes: compact renders cut lines, the rest is open in the other modes"] = function()
     reset()
     local win, buf = show(TURNS)

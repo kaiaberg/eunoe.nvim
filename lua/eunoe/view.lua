@@ -156,7 +156,8 @@ local function refit(win)
   place.fill(win)
 end
 
---- Make `name` the mode of the eunoe window, without moving the cursor.
+--- Make `name` the mode of the eunoe window, without moving the cursor or
+--- leaving empty rows under the end.
 --- Compact mode renders differently (cut lines, wrapped at the window's
 --- width), so entering or leaving it draws the split again.
 ---@param win integer
@@ -169,12 +170,13 @@ local function apply_mode(win, name)
     redraw(win)
   else
     set_level(win, st)
+    place.fill(win)
   end
 end
 
 --- Switch the eunoe window to a mode; nothing happens when it's on already.
---- The cursor stays on its message: one-line mode fills the window, the
---- other modes put the message at the top.
+--- The cursor stays on its message. Compact and expanded put the message at
+--- the top, or lower when that would leave empty rows under the end.
 ---@param win integer
 ---@param name "oneline"|"compact"|"expanded"
 function M.set_mode(win, name)
@@ -182,12 +184,11 @@ function M.set_mode(win, name)
     return
   end
   apply_mode(win, name)
-  if name == "oneline" then
-    place.fill(win)
-  else
+  if name ~= "oneline" then
     vim.api.nvim_win_call(win, function()
       vim.cmd("normal! zt")
     end)
+    place.fill(win)
   end
   state.update_status()
 end
