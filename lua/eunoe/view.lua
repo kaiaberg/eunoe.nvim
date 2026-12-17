@@ -685,7 +685,7 @@ function M.status(buf)
     agent = session.label or session.reader or "Agent",
     reader = session.reader or "",
     session = session.id or "",
-    turns = st.turns,
+    turns = #st.turns,
     total = st.total,
     mode = st.mode,
     turn = hd and hd.turn,
@@ -705,57 +705,6 @@ function M.update_status(buf)
   end
   vim.b[buf].eunoe_status = status
   vim.api.nvim_exec_autocmds("User", { pattern = "EunoeStatus", modeline = false, data = status })
-end
-
---- Make `name` the mode of the eunoe window, without moving the cursor.
---- Compact mode renders differently (cut lines, wrapped at the window's
---- width), so entering or leaving it renders the split again.
----@param win integer
----@param name "oneline"|"compact"|"expanded"
-function M.apply_mode(win, name)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
-  M.kept_mode = name
-  if not st then
-    return
-  end
-  if (name == "compact") ~= (st.mode == "compact") then
-    M.rerender(win)
-  else
-    st.mode = name
-    M.set_level(win, name)
-  end
-end
-
---- Switch the eunoe window to a mode; nothing happens when it's on already.
---- The cursor stays on its message: one-line mode fills the window, the
---- other modes put the message at the top.
----@param win integer
----@param name "oneline"|"compact"|"expanded"
-function M.set_mode(win, name)
-  if M.mode(win) == name then
-    return
-  end
-  M.apply_mode(win, name)
-  if name == "oneline" then
-    fill(win)
-  else
-    vim.api.nvim_win_call(win, function()
-      vim.cmd("normal! zt")
-    end)
-  end
-  M.update_status(vim.api.nvim_win_get_buf(win))
-end
-
---- The next mode: one-line → compact → expanded → one-line.
----@param win integer?
-function M.cycle_mode(win)
-  win = win or vim.api.nvim_get_current_win()
-  local cur = M.mode(win)
-  for i, name in ipairs(M.MODE_ORDER) do
-    if name == cur then
-      return M.set_mode(win, M.MODE_ORDER[i % #M.MODE_ORDER + 1])
-    end
-  end
 end
 
 local function apply_folds(win, st)
@@ -1320,19 +1269,6 @@ local function restore_view(win, st, saved)
   fill(win)
 end
 
---- Render the eunoe window again for its current width (after a resize
---- or zoom), keeping the view.
----@param win integer
-function M.rerender(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  local st = M.state[buf]
-  if not st or not st.source then
-    return
-  end
-  local opts = vim.tbl_extend("force", st.opts, { layout = st.layout, focus = false, keep_view = save_view(win, st) })
-  M.show(st.source, opts)
-end
-
 --- The wrap and box widths for a window width.
 ---@return integer|false|nil wrap, integer box_width, integer avail
 local function widths(win_width, left, wrap_opt, widest)
@@ -1355,16 +1291,129 @@ local function render_wrap(win_width, left, wrap_opt, mode)
   return (widths(win_width, left, wrap_opt))
 end
 
---- Whether the eunoe window needs rendering again at its width: the wrap
---- or box width would change.
-local function stale(win, st)
-  local wrap = render_wrap(vim.api.nvim_win_get_width(win), st.left, st.layouts[st.layout].wrap, st.mode)
-  local _, box_width = widths(vim.api.nvim_win_get_width(win), st.left, st.layouts[st.layout].wrap, st.widest)
-  return wrap ~= st.wrap or box_width ~= st.box_width
+--- Render the conversation for the window's width and the mode, and draw it:
+--- text, boxes and folds.
+---@param win integer
+local function draw(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local st = M.state[buf]
+  local win_width, wrap_opt = vim.api.nvim_win_get_width(win), st.layouts[st.layout].wrap
+  -- Wrap at the layout's `wrap`, or narrower when the window is: lines
+  -- Neovim wraps again are hard to read.
+  st.wrap = render_wrap(win_width, st.left, wrap_opt, st.mode)
+  local rendered = M.render(st.turns, {
+    -- Only compact mode cuts text into folds.
+    truncate = st.mode == "compact" and st.truncate or false,
+    total = st.total,
+    wrap = st.wrap,
+    agent = st.agent,
+    heading = st.heading,
+    icons = { prompt = st.speakers.prompt.icon, reply = st.speakers.reply.icon },
+  })
+  st.rendered = rendered
+  -- All boxes are as wide as the widest line (code and tables aren't
+  -- wrapped), at least `wrap` and at most the window, plus one column.
+  st.widest = 0
+  for lnum in pairs(rendered.line_info) do
+    local l = rendered.lines[lnum]
+    if #l > st.widest or l:find("\t", 1, true) then
+      st.widest = math.max(st.widest, width_of(l))
+    end
+  end
+  _, st.box_width = widths(win_width, st.left, wrap_opt, st.widest)
+  st.fold_at, st.heading_at = {}, {}
+  for _, f in ipairs(rendered.folds) do
+    st.fold_at[f.first] = f
+  end
+  for _, hd in ipairs(rendered.headings) do
+    st.heading_at[hd.line] = hd
+  end
+
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, rendered.lines)
+  vim.bo[buf].modifiable = false
+  vim.bo[buf].modified = false
+  M.decorate(buf, rendered, st.speakers, { style = st.style, width = st.box_width })
+  apply_folds(win, st)
 end
 
---- After windows were resized (`WinResized`): render eunoe windows
---- again whose wrap or box width changes. A zoomed window resized by hand
+--- Draw the same conversation again, after its width or mode changed,
+--- keeping the view.
+---@param win integer
+local function redraw(win)
+  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local saved = save_view(win, st)
+  draw(win)
+  restore_view(win, st, saved)
+end
+
+--- Draw again when the wrap or the box width changes with the window's
+--- width, and leave no empty rows under the end.
+---@param win integer
+local function refit(win)
+  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local win_width, wrap_opt = vim.api.nvim_win_get_width(win), st.layouts[st.layout].wrap
+  local _, box_width = widths(win_width, st.left, wrap_opt, st.widest)
+  if render_wrap(win_width, st.left, wrap_opt, st.mode) ~= st.wrap or box_width ~= st.box_width then
+    redraw(win)
+  end
+  fill(win)
+end
+
+--- Make `name` the mode of the eunoe window, without moving the cursor.
+--- Compact mode renders differently (cut lines, wrapped at the window's
+--- width), so entering or leaving it draws the split again.
+---@param win integer
+---@param name "oneline"|"compact"|"expanded"
+function M.apply_mode(win, name)
+  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  M.kept_mode = name
+  if not st then
+    return
+  end
+  local was = st.mode
+  st.mode = name
+  if (name == "compact") ~= (was == "compact") then
+    redraw(win)
+  else
+    M.set_level(win, name)
+  end
+end
+
+--- Switch the eunoe window to a mode; nothing happens when it's on already.
+--- The cursor stays on its message: one-line mode fills the window, the
+--- other modes put the message at the top.
+---@param win integer
+---@param name "oneline"|"compact"|"expanded"
+function M.set_mode(win, name)
+  if M.mode(win) == name then
+    return
+  end
+  M.apply_mode(win, name)
+  if name == "oneline" then
+    fill(win)
+  else
+    vim.api.nvim_win_call(win, function()
+      vim.cmd("normal! zt")
+    end)
+  end
+  M.update_status(vim.api.nvim_win_get_buf(win))
+end
+
+--- The next mode: one-line → compact → expanded → one-line.
+---@param win integer?
+function M.cycle_mode(win)
+  win = win or vim.api.nvim_get_current_win()
+  local cur = M.mode(win)
+  for i, name in ipairs(M.MODE_ORDER) do
+    if name == cur then
+      return M.set_mode(win, M.MODE_ORDER[i % #M.MODE_ORDER + 1])
+    end
+  end
+end
+
+--- After windows were resized (`WinResized`): draw eunoe windows again
+--- whose wrap or box width changes. A zoomed window resized by hand
 --- is no longer zoomed.
 ---@param wins integer[]
 function M.on_resized(wins)
@@ -1377,11 +1426,7 @@ function M.on_resized(wins)
           st.zoomed = false
           M.update_status(buf)
         end
-        if stale(win, st) then
-          M.rerender(win)
-        end
-        -- Grown by a zoom or by hand: no empty rows under the end.
-        fill(win)
+        refit(win)
       end
     end
   end
@@ -1425,10 +1470,7 @@ function M.toggle_zoom(win)
     st.zoomed = axis_size(win, st.layout)
   end
   -- WinResized comes later; render now, so the window is right at once.
-  if stale(win, st) then
-    M.rerender(win)
-  end
-  fill(win)
+  refit(win)
   M.update_status(vim.api.nvim_win_get_buf(win))
 end
 
@@ -1563,23 +1605,48 @@ function M.winbar()
   return bar .. "%*"
 end
 
---- Switch the split to the other layout, or to `name`: it opens again in
---- that layout, keeping its place, mode and folds.
+--- Open a window for the conversation in its layout, unfocused, in place of
+--- its window `old`; the focus moves along. Draw after this: closing `old`
+--- can still change the new window's size.
+---@param buf integer
+---@param old integer?
+---@param zoomed boolean?
+---@return integer win
+local function open_window(buf, old, zoomed)
+  local st = M.state[buf]
+  local lopts = st.layouts[st.layout]
+  local normal = M.initial_size(st.layout, lopts, st.left)
+  local size = zoomed and M.zoomed_size(st.layout, lopts) or normal
+  local win = vim.api.nvim_open_win(buf, false, open_opts(st.layout, size))
+  st.normal_size = zoomed and normal or nil
+  st.zoomed = zoomed and axis_size(win, st.layout) or false
+  set_win_options(win, st)
+  if old then
+    local was_current = vim.api.nvim_get_current_win() == old
+    vim.api.nvim_win_close(old, true)
+    if was_current then
+      vim.api.nvim_set_current_win(win)
+    end
+  end
+  return win
+end
+
+--- Switch the split to the layout `name`: it opens again in that layout,
+--- keeping its place, mode and folds.
 ---@param win integer
 ---@param name "top"|"right"
 function M.set_layout(win, name)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local buf = vim.api.nvim_win_get_buf(win)
+  local st = M.state[buf]
   if not st or st.layout == name then
     return
   end
-  M.show(
-    st.source,
-    vim.tbl_extend("force", st.opts, {
-      layout = name,
-      focus = false,
-      keep_view = save_view(win, st),
-    })
-  )
+  local saved = save_view(win, st)
+  st.layout, M.layout = name, name
+  local new = open_window(buf, win)
+  draw(new)
+  restore_view(new, st, saved)
+  M.update_status(buf)
 end
 
 --- `gl`: the split to the other layout, `top` or `right`.
@@ -1593,162 +1660,88 @@ function M.toggle_layout(win)
   M.set_layout(win, st.layout == "top" and "right" or "top")
 end
 
---- Show rendered turns in the eunoe split, creating it if needed.
+--- The buffer of a conversation: Markdown, read-only, wiped with its window.
+---@param handlers table
+---@param keys table<string, string|false>
+---@return integer buf
+local function create_buffer(handlers, keys)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  vim.bo[buf].swapfile = false
+  vim.bo[buf].filetype = "markdown"
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf,
+    callback = function()
+      M.state[buf] = nil
+    end,
+  })
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    buffer = buf,
+    callback = function()
+      M.update_status(buf)
+    end,
+  })
+  set_keymaps(buf, handlers, keys)
+  return buf
+end
+
+--- Show a conversation as it was just read: open the split, or put it in
+--- the one that's open. Everything that only changes how it looks (mode,
+--- size, layout) draws it again without coming here.
 ---@param turns eunoe.Turn[]
----@param opts { auto_close: boolean?, style: "box"|"bar"?, session: { reader: string, id: string, label: string? }?, mode: string?, name: string, total: integer?, truncate: table|false, wrap: integer|false|nil, width: number, focus: boolean, handlers: table, keys: table?, agent: string?, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker }?, bar: string|false?, heading: eunoe.HeadingOpts? }
+---@param opts { auto_close: boolean?, style: "box"|"bar"?, session: { reader: string, id: string, label: string? }?, mode: string?, name: string, total: integer?, truncate: table|false, layouts: table?, layout: string?, hints: boolean?, focus: boolean, handlers: table, keys: table?, agent: string?, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker }?, bar: string|false?, heading: eunoe.HeadingOpts? }
 ---@return integer win, integer buf
 function M.show(turns, opts)
+  local config = require("eunoe.config")
   local win, buf = M.current()
   local old = buf and M.state[buf]
   local style = opts.style == "bar" and "bar" or "box"
-  -- The left column: the box's side, or the bar (unless it's off).
-  local has_bar = style == "box" or (type(opts.bar) == "string" and opts.bar ~= "")
-  -- The layout is kept across a reload and across closing: `gl` sets it.
-  local layout = opts.layout or M.layout or require("eunoe.config").options.view.layout
-  local layouts = opts.layouts or require("eunoe.config").options.view
-  local lopts = layouts[layout]
-  -- The mode is kept across reloads, layouts and closing; `view.mode` is
-  -- the first one.
-  local mode = M.kept_mode or opts.mode or require("eunoe.config").options.view.mode
-  M.kept_mode = mode
-  -- Another layout: open the split again, and close this window below.
-  local old_win
-  if win and old and old.layout ~= layout then
-    old_win, win = win, nil
-  end
-  local size = win and axis_size(win, layout) or M.initial_size(layout, lopts, has_bar)
-  -- `eunoe.zoom()` with the split closed: open it zoomed.
-  local open_zoomed = not win and M.zoom_next
-  M.zoom_next = nil
-  if open_zoomed then
-    size = M.zoomed_size(layout, lopts)
-  end
-  -- The width the text is wrapped to: a column's width, or the editor's
-  -- width for a band across the top.
-  local win_width = layout == "right" and size or (win and vim.api.nvim_win_get_width(win) or vim.o.columns)
-  -- Wrap at the layout's `wrap`, or narrower when the window is: lines
-  -- Neovim wraps again are hard to read.
-  local wrap = render_wrap(win_width, has_bar, lopts.wrap, mode)
-  local speakers = opts.speakers or {
-    prompt = { hl = "EunoeUser" },
-    reply = { hl = "EunoeAgent" },
-  }
-  local rendered = M.render(turns, {
-    -- Only compact mode cuts text into folds.
-    truncate = mode == "compact" and opts.truncate or false,
-    total = opts.total,
-    wrap = wrap,
-    agent = opts.agent,
-    heading = opts.heading,
-    icons = { prompt = speakers.prompt.icon, reply = speakers.reply.icon },
-  })
-  -- All boxes are as wide as the widest line (code and tables aren't
-  -- wrapped), at least `wrap` and at most the window, plus one column.
-  local widest = 0
-  for lnum in pairs(rendered.line_info) do
-    local l = rendered.lines[lnum]
-    if #l > widest or l:find("\t", 1, true) then
-      widest = math.max(widest, width_of(l))
-    end
-  end
-  local _, box_width = widths(win_width, has_bar, lopts.wrap, widest)
-  if not buf then
-    buf = vim.api.nvim_create_buf(false, true)
-    vim.bo[buf].bufhidden = "wipe"
-    vim.bo[buf].swapfile = false
-    vim.bo[buf].filetype = "markdown"
-    vim.api.nvim_create_autocmd("BufWipeout", {
-      buffer = buf,
-      callback = function()
-        M.state[buf] = nil
-      end,
-    })
-    vim.api.nvim_create_autocmd("CursorMoved", {
-      buffer = buf,
-      callback = function()
-        M.update_status(buf)
-      end,
-    })
-  end
+  local bar = type(opts.bar) == "string" and opts.bar ~= "" and opts.bar or nil
+  -- The mode and the layout are kept across reloads and closing; the
+  -- options are for the first time.
+  M.kept_mode = M.kept_mode or opts.mode or config.options.view.mode
+  M.layout = opts.layout or M.layout or config.options.view.layout
+  buf = buf or create_buffer(opts.handlers, opts.keys or config.defaults.keys)
   pcall(vim.api.nvim_buf_set_name, buf, opts.name)
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, rendered.lines)
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].modified = false
   require("eunoe.highlight").setup()
 
-  local fold_at, heading_at = {}, {}
-  for _, f in ipairs(rendered.folds) do
-    fold_at[f.first] = f
-  end
-  for _, hd in ipairs(rendered.headings) do
-    heading_at[hd.line] = hd
-  end
   local st = {
-    -- A reload keeps the window eunoe was opened from (for quoting).
-    prev_win = old and old.prev_win,
-    rendered = rendered,
-    fold_at = fold_at,
-    heading_at = heading_at,
-    speakers = speakers,
-    heading = opts.heading,
-    mode = mode,
-    style = style,
-    left = has_bar,
-    bar = type(opts.bar) == "string" and opts.bar ~= "" and opts.bar or nil,
-    session = opts.session,
-    turns = #turns,
+    -- The conversation.
+    turns = turns,
     total = math.max(opts.total or 0, #turns),
+    session = opts.session,
     loaded = os.time(),
-    wrap = wrap,
-    box_width = box_width,
-    widest = widest,
+    agent = opts.agent,
+    speakers = opts.speakers or { prompt = { hl = "EunoeUser" }, reply = { hl = "EunoeAgent" } },
+    -- The options.
+    heading = opts.heading,
+    truncate = opts.truncate,
     open_latest = opts.truncate and opts.truncate.open_latest,
-    -- What a rerender needs (after a resize).
-    source = turns,
-    opts = opts,
-    layout = layout,
-    layouts = layouts,
-    -- A new layout starts unzoomed, at its own size.
-    zoomed = (open_zoomed and size) or (not old_win and old and old.zoomed) or false,
-    normal_size = (open_zoomed and M.initial_size(layout, lopts, has_bar))
-      or (not old_win and old and old.normal_size)
-      or nil,
-    keys = opts.keys or require("eunoe.config").defaults.keys,
+    style = style,
+    bar = bar,
+    -- The left column: the box's side, or the bar (unless it's off).
+    left = style == "box" or bar ~= nil,
+    layouts = opts.layouts or config.options.view,
+    keys = opts.keys or config.defaults.keys,
     hints = opts.hints ~= false,
+    -- The window: how it looks now, and the one eunoe was opened from (for
+    -- quoting).
+    mode = M.kept_mode,
+    layout = M.layout,
+    zoomed = old and old.zoomed or false,
+    normal_size = old and old.normal_size,
+    prev_win = old and old.prev_win or vim.api.nvim_get_current_win(),
   }
   M.state[buf] = st
-  M.layout = layout
-  M.decorate(buf, rendered, speakers, {
-    style = style,
-    width = box_width,
-  })
-  set_keymaps(buf, opts.handlers, st.keys)
 
-  local prev = vim.api.nvim_get_current_win()
-  if not win then
-    win = vim.api.nvim_open_win(buf, false, open_opts(layout, size))
-    if not old_win then
-      st.prev_win = prev
-    end
-    if open_zoomed then
-      st.zoomed = axis_size(win, layout)
-    end
+  -- `eunoe.zoom()` with the split closed: open it zoomed.
+  local zoomed = M.zoom_next
+  M.zoom_next = nil
+  if not win or old.layout ~= st.layout then
+    win = open_window(buf, win, not win and zoomed)
   end
-  set_win_options(win, st)
-  apply_folds(win, st)
-  if opts.keep_view then
-    restore_view(win, st, opts.keep_view)
-  else
-    place_cursor(win, st)
-  end
-  if old_win and vim.api.nvim_win_is_valid(old_win) then
-    local was_current = vim.api.nvim_get_current_win() == old_win
-    vim.api.nvim_win_close(old_win, true)
-    if was_current then
-      vim.api.nvim_set_current_win(win)
-    end
-  end
+  draw(win)
+  place_cursor(win, st)
   M.setup_resize()
   if opts.focus then
     vim.api.nvim_set_current_win(win)

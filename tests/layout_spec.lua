@@ -543,6 +543,25 @@ return {
       h.truthy(vim.fn.strdisplaywidth(text) <= 40, text)
     end)
   end,
+  ["redraw: the load time, window options and mappings stay; a reload sets the time"] = function()
+    with_columns(200, function()
+      local win, buf = show()
+      view.state[buf].loaded = 1000
+      vim.wo[win].number = true
+      vim.keymap.set("n", "q", "<Nop>", { buffer = buf, desc = "mine" })
+      vim.api.nvim_win_set_width(win, 50)
+      settle()
+      view.toggle_zoom(win)
+      view.set_mode(win, "expanded")
+      h.eq(view.status(buf).loaded, 1000)
+      h.eq(vim.wo[win].number, true)
+      h.eq(vim.fn.maparg("q", "n", false, true).desc, "mine")
+      view.set_layout(win, "top")
+      h.eq(view.status(buf).loaded, 1000, "the other layout too")
+      show()
+      h.truthy(view.status(buf).loaded > 1000, "read again")
+    end)
+  end,
   ["eunoe.layout(): the kept layout when the split is closed"] = function()
     with_columns(200, function()
       local win = show({ layout = "top" })
