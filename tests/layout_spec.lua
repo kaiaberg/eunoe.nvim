@@ -1,6 +1,7 @@
 -- The split's width, rewrapping on resize, zoom, the hint line and
 -- auto-open.
 local h = require("helpers")
+local layout = require("eunoe.layout")
 local view = require("eunoe.view")
 
 local reset = h.reset
@@ -74,24 +75,27 @@ local function hint_text(win)
 end
 
 return {
-  ["split_width: fits the text by default, else a fraction or columns"] = function()
+  ["layout: the column fits the text by default, else a fraction or columns"] = function()
+    local function width(opts, left)
+      return layout.normal_size("right", opts, left or 2)
+    end
     with_columns(200, function()
-      h.eq(view.split_width(nil, 80, true), 83, "wrap + left column + margin")
-      h.eq(view.split_width(nil, 80, false), 81, "no left column")
-      h.eq(view.split_width(nil, false, true), 80, "no wrap: 40%")
-      h.eq(view.split_width(0.5, 80, true), 100)
-      h.eq(view.split_width(70, 80, true), 70)
-      h.eq(view.split_width(nil, 300, true), 180, "20 columns stay for the other windows")
+      h.eq(width({ wrap = 80 }), 83, "wrap + left column + margin")
+      h.eq(width({ wrap = 80 }, 0), 81, "no left column")
+      h.eq(width({ wrap = false }), 80, "no wrap: 40%")
+      h.eq(width({ wrap = 80, width = 0.5 }), 100)
+      h.eq(width({ wrap = 80, width = 70 }), 70)
+      h.eq(width({ wrap = 300 }), 180, "20 columns stay for the other windows")
     end)
     with_columns(90, function()
-      h.eq(view.split_width(nil, 80, true), 70)
+      h.eq(width({ wrap = 80 }), 70)
     end)
   end,
-  ["zoom_width: fraction or columns, leaving a strip of 10"] = function()
+  ["layout: the zoomed column, leaving a strip of 10"] = function()
     with_columns(200, function()
-      h.eq(view.zoom_width(0.9), 180)
-      h.eq(view.zoom_width(0.99), 190)
-      h.eq(view.zoom_width(120), 120)
+      h.eq(layout.zoomed_size("right", { zoom = 0.9 }), 180)
+      h.eq(layout.zoomed_size("right", { zoom = 0.99 }), 190)
+      h.eq(layout.zoomed_size("right", { zoom = 120 }), 120)
     end)
   end,
   ["show: the split fits wrap; boxes stop at wrap, code lines aside"] = function()
@@ -408,7 +412,7 @@ return {
       local win, buf = show({ layout = "top" })
       h.eq(view.state[buf].layout, "top")
       h.eq(vim.api.nvim_win_get_width(win), 200)
-      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.4))
+      h.eq(vim.api.nvim_win_get_height(win), layout.normal_size("top", { height = 0.4 }, 2))
       h.eq(vim.wo[win].winfixheight, true)
       h.eq(vim.wo[win].winfixwidth, false)
       h.eq(view.state[buf].box_width, 197, "the boxes take the full width, less the left column")
@@ -432,7 +436,7 @@ return {
       view.toggle_layout(new)
       local back = view.current()
       h.eq(view.state[buf].layout, "top")
-      h.eq(vim.api.nvim_win_get_height(back), view.split_height(0.4))
+      h.eq(vim.api.nvim_win_get_height(back), layout.normal_size("top", { height = 0.4 }, 2))
       h.eq(#vim.api.nvim_tabpage_list_wins(0), 2)
     end)
   end,
@@ -452,7 +456,7 @@ return {
       local win, buf = show({ layout = "top" })
       local normal = vim.api.nvim_win_get_height(win)
       view.toggle_zoom(win)
-      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.9))
+      h.eq(vim.api.nvim_win_get_height(win), layout.zoomed_size("top", { zoom = 0.9 }))
       h.eq(vim.api.nvim_win_get_width(win), 200)
       h.eq(view.status(buf).zoomed, true)
       view.toggle_zoom(win)
@@ -503,7 +507,7 @@ return {
         1,
         "still at the top"
       )
-      h.eq(vim.api.nvim_win_get_height(win), view.split_height(0.9))
+      h.eq(vim.api.nvim_win_get_height(win), layout.zoomed_size("top", { zoom = 0.9 }))
     end)
   end,
   ["zoom: resizing the top split by hand ends it"] = function()

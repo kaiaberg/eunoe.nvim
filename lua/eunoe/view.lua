@@ -1,6 +1,7 @@
 --- The conversation buffer: rendering turns into Markdown with truncation
 --- folds, and the split that shows it.
 local tpl = require("eunoe.heading")
+local layout = require("eunoe.layout")
 local width_of = require("eunoe.text").width
 
 local M = {}
@@ -431,100 +432,6 @@ function M.current()
   end
 end
 
---- Columns of the left column: the box's side or the bar.
-local LEFT_COLS = 2
-
---- Width of the split from `view.width`: a fraction of the editor's
---- columns (< 1), a number of columns, or nil to fit the text (`wrap`
---- plus the left column and a margin, 0.4 without `wrap`). At least 20
---- columns, and 20 are left for the other windows.
----@param spec number?
----@param wrap integer|false|nil
----@param left boolean? Whether there is a left column.
----@return integer
-function M.split_width(spec, wrap, left)
-  local cols = vim.o.columns
-  local w
-  if spec == nil then
-    w = wrap and (wrap + (left and LEFT_COLS or 0) + 1) or math.floor(cols * 0.4)
-  else
-    w = spec < 1 and math.floor(cols * spec) or spec
-  end
-  return math.max(20, math.min(w, cols - 20))
-end
-
---- Width of the zoomed split from `view.zoom`: a fraction of the editor's
---- columns (< 1) or a number of columns, leaving the other windows a
---- strip of at least 10 columns.
----@param spec number
----@return integer
-function M.zoom_width(spec)
-  local cols = vim.o.columns
-  local w = spec < 1 and math.floor(cols * spec) or spec
-  return math.max(20, math.min(w, cols - 10))
-end
-
---- Height of the split from `view.top.height` (and of the zoomed one from
---- `view.top.zoom`): a fraction of the editor's rows (< 1) or a number of
---- rows. At least 5 rows, and 5 are left for the other windows.
----@param spec number
----@return integer
-function M.split_height(spec)
-  local rows = vim.o.lines
-  local h = spec < 1 and math.floor(rows * spec) or spec
-  return math.max(5, math.min(h, rows - 5))
-end
-
---- The size of a new split along its layout's axis: columns for "right",
---- rows for "top".
----@param layout "top"|"right"
----@param lopts table `view.top` or `view.right`
----@param left boolean? Whether the box has a left column.
----@return integer
-function M.initial_size(layout, lopts, left)
-  if layout == "right" then
-    return M.split_width(lopts.width, lopts.wrap, left)
-  end
-  return M.split_height(lopts.height or 0.4)
-end
-
---- The size of the zoomed split along its layout's axis.
----@param layout "top"|"right"
----@param lopts table
----@return integer
-function M.zoomed_size(layout, lopts)
-  if layout == "right" then
-    return M.zoom_width(lopts.zoom or 0.9)
-  end
-  return M.split_height(lopts.zoom or 0.9)
-end
-
---- The window's size along its layout's axis: its width, or its height
---- in rows ('winbar' included).
-local function axis_size(win, layout)
-  if layout == "right" then
-    return vim.api.nvim_win_get_width(win)
-  end
-  return vim.api.nvim_win_get_height(win)
-end
-
-local function set_axis_size(win, layout, n)
-  if layout == "right" then
-    vim.api.nvim_win_set_width(win, n)
-  else
-    vim.api.nvim_win_set_height(win, n)
-  end
-end
-
---- Options for opening the split in a layout: a column at the right, or a
---- band across the top.
-local function open_opts(layout, size)
-  if layout == "right" then
-    return { split = "right", win = -1, width = size }
-  end
-  return { split = "above", win = -1, height = size }
-end
-
 --- The layouts: "top" (a band across the top) and "right" (a column at the
 --- right).
 ---@type table<string, boolean>
@@ -835,7 +742,7 @@ end
 ---@return string text, string? hl
 function M.left_column(win, lnum, virtnum)
   local st = M.state[vim.api.nvim_win_get_buf(win)]
-  if not st or not st.left then
+  if not st or st.left == 0 then
     return ""
   end
   local m = virtnum >= 0 and M.message_at(st.rendered, lnum)
@@ -883,8 +790,6 @@ local function set_win_options(win, st)
   wo.wrap = true
   wo.linebreak = true
   wo.list = false
-  wo.winfixwidth = st.layout == "right"
-  wo.winfixheight = st.layout == "top"
   wo.fillchars = "fold: ,eob: "
   wo.winhighlight = "Folded:EunoeFolded,WinBar:EunoeWinBar,WinBarNC:EunoeWinBar"
 end
@@ -1204,26 +1109,11 @@ local function restore_view(win, st, saved)
   fill(win)
 end
 
---- The wrap and box widths for a window width.
----@return integer|false|nil wrap, integer box_width, integer avail
-local function widths(win_width, left, wrap_opt, widest)
-  local avail = math.max(1, win_width - (left and LEFT_COLS or 0) - 1)
-  if not wrap_opt then
-    return wrap_opt, avail, avail
-  end
-  local wrap = math.max(20, math.min(wrap_opt, avail))
-  return wrap, math.min(avail, math.max(wrap, widest or 0)) + 1, avail
-end
-
---- The width the text is wrapped to: the layout's `wrap` (narrower when
---- the window is). Compact mode also wraps a layout without one, at the
---- window's text width, so that its lines can be counted as screen rows.
----@return integer|false|nil
-local function render_wrap(win_width, left, wrap_opt, mode)
-  if mode == "compact" and not wrap_opt then
-    return math.max(1, win_width - (left and LEFT_COLS or 0) - 1)
-  end
-  return (widths(win_width, left, wrap_opt))
+--- The wrap and box widths for the window, its layout and its mode.
+---@return integer|false wrap, integer box_width
+local function widths(win, st)
+  local width, wrap = layout.text_width(win, st.left), st.layouts[st.layout].wrap
+  return layout.wrap_width(width, wrap, st.mode == "compact"), layout.box_width(width, wrap, st.widest or 0)
 end
 
 --- Render the conversation for the window's width and the mode, and draw it:
@@ -1232,10 +1122,7 @@ end
 local function draw(win)
   local buf = vim.api.nvim_win_get_buf(win)
   local st = M.state[buf]
-  local win_width, wrap_opt = vim.api.nvim_win_get_width(win), st.layouts[st.layout].wrap
-  -- Wrap at the layout's `wrap`, or narrower when the window is: lines
-  -- Neovim wraps again are hard to read.
-  st.wrap = render_wrap(win_width, st.left, wrap_opt, st.mode)
+  st.wrap = widths(win, st)
   local rendered = M.render(st.turns, {
     -- Only compact mode cuts text into folds.
     truncate = st.mode == "compact" and st.truncate or false,
@@ -1246,8 +1133,6 @@ local function draw(win)
     icons = { prompt = st.speakers.prompt.icon, reply = st.speakers.reply.icon },
   })
   st.rendered = rendered
-  -- All boxes are as wide as the widest line (code and tables aren't
-  -- wrapped), at least `wrap` and at most the window, plus one column.
   st.widest = 0
   for lnum in pairs(rendered.info) do
     local l = rendered.lines[lnum]
@@ -1255,7 +1140,7 @@ local function draw(win)
       st.widest = math.max(st.widest, width_of(l))
     end
   end
-  _, st.box_width = widths(win_width, st.left, wrap_opt, st.widest)
+  st.box_width = select(2, widths(win, st))
 
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, rendered.lines)
@@ -1280,9 +1165,8 @@ end
 ---@param win integer
 local function refit(win)
   local st = M.state[vim.api.nvim_win_get_buf(win)]
-  local win_width, wrap_opt = vim.api.nvim_win_get_width(win), st.layouts[st.layout].wrap
-  local _, box_width = widths(win_width, st.left, wrap_opt, st.widest)
-  if render_wrap(win_width, st.left, wrap_opt, st.mode) ~= st.wrap or box_width ~= st.box_width then
+  local wrap, box_width = widths(win, st)
+  if wrap ~= st.wrap or box_width ~= st.box_width then
     redraw(win)
   end
   fill(win)
@@ -1350,7 +1234,7 @@ function M.on_resized(wins)
       local buf = vim.api.nvim_win_get_buf(win)
       local st = M.state[buf]
       if st then
-        if st.zoomed and axis_size(win, st.layout) ~= st.zoomed then
+        if st.zoomed and layout.size(win, st.layout) ~= st.zoomed then
           st.zoomed = false
           M.update_status(buf)
         end
@@ -1387,15 +1271,14 @@ function M.toggle_zoom(win)
   if not st then
     return
   end
-  local lopts = st.layouts[st.layout]
   if st.zoomed then
     st.zoomed = false
-    set_axis_size(win, st.layout, st.normal_size or M.initial_size(st.layout, lopts, st.left))
+    layout.set_size(win, st.layout, st.normal_size)
   else
-    st.normal_size = axis_size(win, st.layout)
-    set_axis_size(win, st.layout, M.zoomed_size(st.layout, lopts))
+    st.normal_size = layout.size(win, st.layout)
+    layout.set_size(win, st.layout, layout.zoomed_size(st.layout, st.layouts[st.layout]))
     -- The zoomed size (it may be less than asked for, on a small screen).
-    st.zoomed = axis_size(win, st.layout)
+    st.zoomed = layout.size(win, st.layout)
   end
   -- WinResized comes later; render now, so the window is right at once.
   refit(win)
@@ -1542,12 +1425,10 @@ end
 ---@return integer win
 local function open_window(buf, old, zoomed)
   local st = M.state[buf]
-  local lopts = st.layouts[st.layout]
-  local normal = M.initial_size(st.layout, lopts, st.left)
-  local size = zoomed and M.zoomed_size(st.layout, lopts) or normal
-  local win = vim.api.nvim_open_win(buf, false, open_opts(st.layout, size))
-  st.normal_size = zoomed and normal or nil
-  st.zoomed = zoomed and axis_size(win, st.layout) or false
+  local opts = st.layouts[st.layout]
+  st.normal_size = layout.normal_size(st.layout, opts, st.left)
+  local win = layout.open(buf, st.layout, zoomed and layout.zoomed_size(st.layout, opts) or st.normal_size)
+  st.zoomed = zoomed and layout.size(win, st.layout) or false
   set_win_options(win, st)
   if old then
     local was_current = vim.api.nvim_get_current_win() == old
@@ -1648,8 +1529,9 @@ function M.show(turns, opts)
     open_latest = opts.truncate and opts.truncate.open_latest,
     style = style,
     bar = bar,
-    -- The left column: the box's side, or the bar (unless it's off).
-    left = style == "box" or bar ~= nil,
+    -- Columns of the left column: the box's side, or the bar (unless it's
+    -- off).
+    left = (style == "box" or bar) and 2 or 0,
     layouts = opts.layouts or config.options.view,
     keys = opts.keys or config.defaults.keys,
     hints = opts.hints ~= false,
