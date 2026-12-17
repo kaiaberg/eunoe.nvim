@@ -7,6 +7,8 @@
 --- separator; a group is left out when its placeholders are all empty.
 --- `{icon}` and `{name}` are in the speaker's color and bold, as are `**`
 --- spans; everything else is plain text.
+local width_of = require("eunoe.text").width
+
 local M = {}
 
 --- The placeholders and what they stand for (see `heading.format` in
@@ -205,10 +207,6 @@ local function trim(chunks)
     pos = to
   end
   return out
-end
-
-local function width_of(text)
-  return vim.fn.strdisplaywidth(text)
 end
 
 --- Render items into `out`; true when a placeholder had a value.

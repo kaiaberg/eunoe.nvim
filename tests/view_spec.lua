@@ -438,6 +438,28 @@ return {
     h.truthy(vim.fn.strdisplaywidth(row) <= 40, row)
     reset()
   end,
+  ["show: widths don't depend on the window the cursor is in"] = function()
+    reset()
+    local turns = { { n = 1, prompt = string.rep("word ", 30), reply = "a\tb" } }
+    show(turns, { focus = false })
+    local function marks()
+      local _, buf = view.current()
+      local all = vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })
+      return vim.tbl_map(function(m)
+        return { m[2], m[4].virt_text }
+      end, all)
+    end
+    local before = marks()
+    -- A narrow prompt that breaks lines at words.
+    vim.wo.linebreak = true
+    vim.wo.showbreak = "+++ "
+    h.eq(vim.api.nvim_win_get_width(0), 19)
+    show(turns, { focus = false })
+    h.eq(marks(), before)
+    vim.wo.linebreak = false
+    vim.wo.showbreak = ""
+    reset()
+  end,
   ["show: lines wrap at the window's width when it is narrower than view.wrap"] = function()
     reset()
     local words = string.rep("word ", 40)

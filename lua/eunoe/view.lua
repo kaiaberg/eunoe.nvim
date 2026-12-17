@@ -1,6 +1,7 @@
 --- The conversation buffer: rendering turns into Markdown with truncation
 --- folds, and the split that shows it.
 local tpl = require("eunoe.heading")
+local width_of = require("eunoe.text").width
 
 local M = {}
 
@@ -71,8 +72,6 @@ function M.cut(lines, limit)
   end
   return nil
 end
-
-local width_of = vim.fn.strdisplaywidth
 
 ---@class eunoe.Piece
 ---@field text string The rendered line.
