@@ -2,6 +2,7 @@ local h = require("helpers")
 local format = require("eunoe.format")
 local render = require("eunoe.render")
 local text = require("eunoe.text")
+local state = require("eunoe.state")
 local view = require("eunoe.view")
 
 local function lines_of(text)
@@ -145,7 +146,7 @@ return {
     h.eq(vim.bo[buf].filetype, "markdown")
     h.eq(vim.bo[buf].modifiable, false)
     h.eq(vim.api.nvim_win_get_width(win), 60)
-    local st = view.state[buf]
+    local st = state.bufs[buf]
     local folds = h.folds(st.rendered)
     vim.api.nvim_win_call(win, function()
       h.eq(vim.fn.foldclosed(folds[1][1]), folds[1][1], "older reply folded")
@@ -163,7 +164,7 @@ return {
     local win, buf = show({ { n = 1, prompt = "x", reply = table.concat(long(30), "\n") } }, {
       truncate = { lines = 4, open_latest = false },
     })
-    local fold = h.folds(view.state[buf].rendered)[1]
+    local fold = h.folds(state.bufs[buf].rendered)[1]
     local text = vim.api.nvim_win_call(win, function()
       return vim.fn.foldtextresult(fold[1])
     end)
@@ -180,7 +181,10 @@ return {
     reset()
   end,
   ["render: the agent's heading name, Agent by default"] = function()
-    local r = render.render({ { n = 3, prompt = "Hi", reply = "Hello" } }, { truncate = false, agent = "Claude" })
+    local r = render.render(
+      { { n = 3, prompt = "Hi", reply = "Hello" } },
+      { truncate = false, speakers = h.speakers("Claude") }
+    )
     h.eq(r.lines[1], "#3/3 · You")
     h.eq(r.lines[4], "#3/3 · Claude")
   end,
@@ -188,8 +192,7 @@ return {
     reset()
     local _, buf = show({ { n = 1, prompt = "Hi", reply = "Hello" } }, {
       style = "bar",
-      agent = "Bot",
-      speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent", icon = false } },
+      speakers = h.speakers("Bot", { user = "U" }),
     })
     h.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "#1/1 · You", "Hi", "", "#1/1 · Bot", "Hello", "" })
     local got = {}
@@ -252,13 +255,13 @@ return {
     }
     local r = render.render({ turn }, {
       truncate = false,
-      agent = "Claude",
+      speakers = h.speakers("Claude"),
       heading = { format = "{time} · {duration} · {model} · {input} in · {output} out" },
     })
     h.eq(r.lines[1], format.clock("2026-11-11T09:30:00Z"))
     h.eq(r.lines[4], format.clock("2026-11-11T09:33:00Z") .. " · 3m 12s · opus-5-5 · 21.2k in · 240 out")
     turn.model = "other-model"
-    r = render.render({ turn }, { truncate = false, agent = "Claude", heading = { format = "{model}" } })
+    r = render.render({ turn }, { truncate = false, speakers = h.speakers("Claude"), heading = { format = "{model}" } })
     h.eq(r.lines[4], "other-model", "only the agent's own name goes")
   end,
   ["duration and tokens: how long, how many"] = function()
@@ -295,8 +298,8 @@ return {
       { n = 9, prompt = "a", reply = "b", time = "2026-11-11T09:30:00Z" },
       { n = 10, prompt = "c", reply = "d", time = "2026-11-11T10:45:00Z" },
     }
-    local r = render.render(turns, { truncate = false, agent = "Claude" })
-    local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
+    local r = render.render(turns, { truncate = false, speakers = h.speakers("Claude") })
+    local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
     local function row(i)
       return vim.fn.join(
         vim.tbl_map(function(c)
@@ -319,13 +322,14 @@ return {
       "#10/10 · You · " .. t2 .. "  c",
       to_width("#10/10 · Claude") .. "  d",
     })
-    st.heading = { pad = false }
+    st.config.heading.pad = false
     h.eq({ row(1), row(2) }, { "#9/10 · You · " .. t1 .. "  a", "#9/10 · Claude  b" })
   end,
   ["oneline: the messages line up when padding a number makes the widest heading"] = function()
     local function columns(turns, format)
-      local r = render.render(turns, { truncate = false, agent = "Claude", heading = { format = format } })
-      local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
+      local r =
+        render.render(turns, { truncate = false, speakers = h.speakers("Claude"), heading = { format = format } })
+      local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
       return vim.tbl_map(function(hd)
         local row = ""
         for _, c in ipairs(view.message_line(st, hd, 90)) do
@@ -345,7 +349,7 @@ return {
       truncate = false,
       heading = { format = { user = "{name} · a long field {n}", agent = "{name} · {output}" } },
     })
-    local st = { rendered = r, speakers = { prompt = { hl = "U" }, reply = { hl = "A" } }, heading = {} }
+    local st = { rendered = r, speakers = h.speakers(), config = { heading = { pad = true } } }
     h.eq(view.message_line(st, r.messages[2], 90)[3][1], "5")
   end,
   ["clock: local time today, with the date before"] = function()
@@ -429,7 +433,7 @@ return {
     h.eq(last[#last], { "overlay", string.rep("─", 41) }, "over the blank line after the last message")
     local clock = format.clock("2026-11-11T09:30:00Z")
     -- In one-line mode the heading, with its time, starts the row.
-    local st = view.state[buf]
+    local st = state.bufs[buf]
     local row = table.concat(vim.tbl_map(function(c)
       return c[1]
     end, view.message_line(st, st.rendered.messages[1], 40)))
@@ -442,7 +446,8 @@ return {
     local turns = { { n = 1, prompt = string.rep("word ", 30), reply = "a\tb" } }
     show(turns, { focus = false })
     local function marks()
-      local _, buf = view.current()
+      local _, st = state.current()
+      local buf = st.buf
       local all = vim.api.nvim_buf_get_extmarks(buf, require("eunoe.highlight").ns, 0, -1, { details = true })
       return vim.tbl_map(function(m)
         return { m[2], m[4].virt_text }
@@ -476,15 +481,14 @@ return {
   end,
   ["oneline: o folds every message to one line and back, the cursor stays"] = function()
     reset()
-    local win, buf =
-      show(TURNS, { speakers = { prompt = { hl = "EunoeUser", icon = "U" }, reply = { hl = "EunoeAgent" } } })
-    local st = view.state[buf]
+    local win, buf = show(TURNS, { speakers = h.speakers("Agent", { user = "U" }) })
+    local st = state.bufs[buf]
     local hd = st.rendered.messages
     -- The first reply, inside its text.
     vim.api.nvim_win_set_cursor(win, { hd[2].line + 3, 0 })
     vim.cmd("normal o")
-    h.eq(vim.wo[win].foldlevel, view.ONELINE)
-    st = view.state[buf]
+    h.eq(vim.wo[win].foldlevel, 0)
+    st = state.bufs[buf]
     hd = st.rendered.messages
     for _, x in ipairs(hd) do
       h.eq(vim.fn.foldclosed(x.line), x.line, "message folded")
@@ -503,9 +507,9 @@ return {
     vim.cmd("normal j")
     h.eq(vim.fn.foldclosed(vim.fn.line(".")), hd[3].line, "j goes to the next message")
     vim.cmd("normal p")
-    h.eq(vim.wo[win].foldlevel, view.COMPACT)
+    h.eq(vim.wo[win].foldlevel, 1)
     h.eq(vim.fn.line("."), hd[3].line, "back on the same message")
-    local folds = h.folds(view.state[buf].rendered)
+    local folds = h.folds(state.bufs[buf].rendered)
     h.eq(vim.fn.foldclosed(folds[1][1]), folds[1][1], "truncation folds closed again")
     h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "newest reply open again")
     reset()
@@ -515,33 +519,33 @@ return {
     local win = show(TURNS)
     vim.cmd("normal o")
     show(TURNS)
-    h.eq(vim.wo[win].foldlevel, view.ONELINE, "after R")
+    h.eq(vim.wo[win].foldlevel, 0, "after R")
     vim.cmd("normal zR")
     show(TURNS)
-    h.eq(view.mode(win), "expanded", "zR kept, and reloaded as expanded")
+    h.eq(state.mode(), "expanded", "zR kept, and reloaded as expanded")
     vim.cmd("normal zm")
-    h.eq(view.mode(win), "compact", "zm steps down to compact")
+    h.eq(state.mode(), "compact", "zm steps down to compact")
     vim.cmd("normal zM")
-    h.eq(view.mode(win), "oneline", "zM goes to one line")
+    h.eq(state.mode(), "oneline", "zM goes to one line")
     vim.cmd("normal p")
-    h.eq(view.mode(win), "compact", "p sets compact again")
+    h.eq(state.mode(), "compact", "p sets compact again")
     view.close()
     local win2 = show(TURNS)
-    h.eq(view.mode(win2), "compact", "kept across closing")
+    h.eq(state.mode(), "compact", "kept across closing")
     reset()
   end,
   ["modes: o, p and O set their mode; the current one's key does nothing"] = function()
     reset()
     local win = show(TURNS)
-    h.eq(view.mode(win), "compact")
+    h.eq(state.mode(), "compact")
     vim.cmd("normal O")
-    h.eq(view.mode(win), "expanded")
+    h.eq(state.mode(), "expanded")
     local buf = vim.api.nvim_win_get_buf(win)
-    for _, hd in ipairs(view.state[buf].rendered.messages) do
+    for _, hd in ipairs(state.bufs[buf].rendered.messages) do
       h.eq(vim.fn.foldclosed(hd.line), -1, "everything open")
     end
     vim.cmd("normal O")
-    h.eq(view.mode(win), "expanded", "O again: still expanded")
+    h.eq(state.mode(), "expanded", "O again: still expanded")
     -- It doesn't scroll either.
     vim.fn.winrestview({ topline = 1 })
     vim.api.nvim_win_set_cursor(win, { 4, 0 })
@@ -549,41 +553,41 @@ return {
     vim.cmd("normal O")
     h.eq(vim.fn.winsaveview(), before, "O again: the view stays")
     vim.cmd("normal o")
-    h.eq(view.mode(win), "oneline")
+    h.eq(state.mode(), "oneline")
     vim.cmd("normal o")
-    h.eq(view.mode(win), "oneline", "o again: still one-line")
+    h.eq(state.mode(), "oneline", "o again: still one-line")
     vim.cmd("normal p")
-    h.eq(view.mode(win), "compact", "p from one-line: compact")
+    h.eq(state.mode(), "compact", "p from one-line: compact")
     vim.cmd("normal O")
-    h.eq(view.mode(win), "expanded", "O from compact: expanded")
+    h.eq(state.mode(), "expanded", "O from compact: expanded")
     vim.cmd("normal p")
-    h.eq(view.mode(win), "compact", "p from expanded: compact")
+    h.eq(state.mode(), "compact", "p from expanded: compact")
     reset()
   end,
   ["modes: compact renders cut lines, the rest is open in the other modes"] = function()
     reset()
     local win, buf = show(TURNS)
-    h.truthy(#h.folds(view.state[buf].rendered) > 0, "compact folds")
+    h.truthy(#h.folds(state.bufs[buf].rendered) > 0, "compact folds")
     vim.cmd("normal O")
-    h.eq(#h.folds(view.state[buf].rendered), 0, "expanded has no cut text")
+    h.eq(#h.folds(state.bufs[buf].rendered), 0, "expanded has no cut text")
     vim.cmd("normal p")
-    h.truthy(#h.folds(view.state[buf].rendered) > 0, "back to compact folds the text again")
+    h.truthy(#h.folds(state.bufs[buf].rendered) > 0, "back to compact folds the text again")
     reset()
   end,
   ["modes: the cycle key, and view.mode for the first open"] = function()
     reset()
     local keys = { cycle = "<Tab>" }
     local win = show(TURNS, { keys = keys, mode = "oneline" })
-    h.eq(view.mode(win), "oneline", "opens in view.mode")
+    h.eq(state.mode(), "oneline", "opens in view.mode")
     local seen = {}
     for _ = 1, 3 do
       vim.api.nvim_feedkeys(vim.keycode("<Tab>"), "x", false)
-      seen[#seen + 1] = view.mode(win)
+      seen[#seen + 1] = state.mode()
     end
     h.eq(seen, { "compact", "expanded", "oneline" })
     vim.cmd("normal zR")
     show(TURNS, { keys = keys, mode = "oneline" })
-    h.eq(view.mode(win), "expanded", "a reload keeps the mode, not view.mode")
+    h.eq(state.mode(), "expanded", "a reload keeps the mode, not view.mode")
     reset()
   end,
   ["modes: eunoe.mode() and :Eunoe mode"] = function()
@@ -592,7 +596,7 @@ return {
     h.eq(eunoe.mode(), "compact", "closed: the mode it will open in")
     local win = show(TURNS)
     h.eq(eunoe.mode("expanded"), "expanded")
-    h.eq(view.mode(win), "expanded")
+    h.eq(state.mode(), "expanded")
     vim.opt.rtp:prepend(h.root)
     vim.cmd("runtime plugin/eunoe.lua")
     vim.cmd("Eunoe mode oneline")
@@ -626,7 +630,7 @@ return {
     h.eq({ st.turn, st.role, st.speaker }, { 2, "reply", "Agent" }, "the cursor starts on the newest reply")
     h.eq(events[#events], st)
     local n = #events
-    local hd = view.state[buf].rendered.messages
+    local hd = state.bufs[buf].rendered.messages
     vim.api.nvim_win_set_cursor(win, { hd[1].line, 0 })
     vim.api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
     h.eq({ vim.b[buf].eunoe_status.turn, vim.b[buf].eunoe_status.role }, { 1, "prompt" })
@@ -637,7 +641,7 @@ return {
     h.eq(vim.b[buf].eunoe_status.mode, "expanded", "zR refreshes the status")
     vim.cmd("normal o")
     h.eq(vim.b[buf].eunoe_status.mode, "oneline")
-    h.eq(require("eunoe").status(), view.status(buf))
+    h.eq(require("eunoe").status(), state.status())
     vim.api.nvim_del_autocmd(id)
     reset()
     h.eq(require("eunoe").status(), nil, "no split")
@@ -647,7 +651,7 @@ return {
     local prev = vim.api.nvim_get_current_win()
     local _, buf = show(TURNS)
     show(TURNS)
-    h.eq(view.state[buf].prev_win, prev)
+    h.eq(state.bufs[buf].prev_win, prev)
     reset()
   end,
   ["show: focus = false leaves the cursor in the window it came from"] = function()
@@ -655,7 +659,7 @@ return {
     local prev = vim.api.nvim_get_current_win()
     local win, buf = show(TURNS, { focus = false })
     h.eq(vim.api.nvim_get_current_win(), prev)
-    local hd = view.state[buf].rendered.messages
+    local hd = state.bufs[buf].rendered.messages
     h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[#hd].line, "the split's cursor is on the newest reply")
     reset()
   end,
@@ -692,7 +696,7 @@ return {
       vim.cmd("close")
       settle()
       h.eq(quits, 1, ":close")
-      local win = view.current()
+      local win = state.current()
       vim.api.nvim_set_current_win(win)
       vim.cmd("only")
       settle()
@@ -723,7 +727,7 @@ return {
   ["keys: ]] and [[ jump between turns, q closes"] = function()
     reset()
     local win, buf = show(TURNS, { truncate = false })
-    local hd = view.state[buf].rendered.messages
+    local hd = state.bufs[buf].rendered.messages
     vim.api.nvim_win_set_cursor(win, { 1, 0 })
     vim.cmd("normal ]]")
     h.eq(vim.api.nvim_win_get_cursor(win)[1], hd[3].line, "next turn's prompt")
@@ -761,11 +765,12 @@ return {
     local ok, err = pcall(function()
       vim.opt.rtp:prepend(h.root)
       vim.cmd("runtime plugin/eunoe.lua")
+      require("eunoe.config").setup({})
       vim.cmd("Eunoe")
       h.wait(function()
-        return view.current() ~= nil
+        return state.current() ~= nil
       end)
-      local _, buf = view.current()
+      local buf = select(2, state.current()).buf
       h.eq(vim.api.nvim_buf_get_name(buf), "eunoe://claude/abc-123")
       local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
       h.truthy(text:find("#2/2 · You · .-\nsay hi again"), text)
@@ -782,16 +787,16 @@ return {
         "the headings, and the speakers' icons and names"
       )
       vim.cmd("Eunoe")
-      h.eq(view.current(), nil, "second :Eunoe closes")
+      h.eq(state.current(), nil, "second :Eunoe closes")
       -- After a /clear: the sessions file points at an id without transcript.
       vim.fn.writefile({
         vim.json.encode({ pid = ppid, sessionId = "fresh", cwd = ctx.cwd, procStart = ctx.procs[ppid].start }),
       }, ("%s/sessions/%d.json"):format(root, ppid))
       vim.cmd("Eunoe")
       h.wait(function()
-        return view.current() ~= nil
+        return state.current() ~= nil
       end)
-      local _, buf2 = view.current()
+      local buf2 = select(2, state.current()).buf
       h.eq(vim.api.nvim_buf_get_lines(buf2, 0, -1, false), { "_No conversation yet._" })
     end)
     vim.env.CLAUDE_CONFIG_DIR = old
@@ -815,7 +820,7 @@ return {
       end)
       h.eq(got.level, vim.log.levels.WARN)
       h.truthy(got.msg:find("no agent session found"), got.msg)
-      h.eq(view.current(), nil)
+      h.eq(state.current(), nil)
     end)
     vim.env.CLAUDE_CONFIG_DIR, vim.notify = old, notify
     if not ok then

@@ -3,6 +3,11 @@ local heading = require("eunoe.heading")
 
 local M = {}
 
+--- The split's modes, each one showing more than the one before, and its
+--- layouts.
+M.MODES = { "oneline", "compact", "expanded" }
+M.LAYOUTS = { "top", "right" }
+
 ---@class eunoe.Config
 M.defaults = {
   --- How many turns `:Eunoe` shows, the newest; nil shows all of them.
@@ -79,10 +84,7 @@ M.defaults = {
     --- a field or a [group] whose placeholders are all empty is left out.
     --- **text** is bold in the speaker's color, as are {icon} and {name};
     --- the rest is plain.
-    format = {
-      user = "#{n}/{total} · {icon} {name} · {time}",
-      agent = "#{n}/{total} · {icon} {name} [{model}] · ⏱ {duration} · {time}",
-    },
+    format = vim.deepcopy(heading.DEFAULTS),
     --- Icons before the names (Nerd Font glyphs). `false` turns them off,
     --- e.g. without a Nerd Font.
     icons = {
@@ -136,26 +138,43 @@ M.defaults = {
 
 M.options = vim.deepcopy(M.defaults)
 
-local function whole(v)
-  return type(v) == "number" and v >= 1 and v == math.floor(v)
+--- Choices as text: `"top" or "right"`.
+---@param values string[]
+---@return string
+function M.choices(values)
+  local quoted = vim.tbl_map(function(v)
+    return ('"%s"'):format(v)
+  end, values)
+  local last = table.remove(quoted)
+  return table.concat(quoted, ", ") .. " or " .. last
 end
+
 local function opt(check, expect)
   return { check = check, expect = expect }
 end
+local function one_of(values)
+  return opt(function(v)
+    return vim.tbl_contains(values, v)
+  end, M.choices(values))
+end
+local function whole(v)
+  return type(v) == "number" and v >= 1 and v == math.floor(v)
+end
+local function positive(v)
+  return type(v) == "number" and v > 0
+end
+
 local BOOL = opt(function(v)
   return type(v) == "boolean"
 end, "true or false")
-local LIMIT = opt(function(v)
-  return v == nil or whole(v)
-end, "a positive whole number")
-local FORMAT = opt(
-  function(v)
-    return heading.valid(v)
-  end,
-  "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output)"
-)
-local ICON = opt(function(v)
-  return v == nil or type(v) == "string"
+local COUNT = opt(whole, "a positive whole number")
+local ROWS = opt(positive, "a fraction below 1 or a number of rows")
+local COLUMNS = opt(positive, "a fraction below 1 or a number of columns")
+local WRAP = opt(function(v)
+  return v == false or (whole(v) and v >= 20)
+end, "false or a number of columns (20 or more)")
+local STRING = opt(function(v)
+  return type(v) == "string"
 end, "a string")
 local KEY = opt(function(v)
   return v == false or (type(v) == "string" and v ~= "")
@@ -164,79 +183,45 @@ end, "a key (string) or false")
 -- What each option may be. A table with `fields` is a group of options;
 -- `or_false` lets the whole group be `false`.
 local SCHEMA = {
-  turns = opt(function(v)
-    return v == nil or whole(v)
-  end, "nil or a positive whole number"),
+  turns = opt(whole, "nil or a positive whole number"),
   view = {
     fields = {
-      layout = opt(function(v)
-        return v == "top" or v == "right"
-      end, '"top" or "right"'),
+      layout = one_of(M.LAYOUTS),
       right = {
         fields = {
-          width = opt(function(v)
-            return v == nil or (type(v) == "number" and v > 0)
-          end, "nil, a fraction below 1 or a number of columns"),
-          zoom = opt(function(v)
-            return type(v) == "number" and v > 0
-          end, "a fraction below 1 or a number of columns"),
-          wrap = opt(function(v)
-            return v == false or (whole(v) and v >= 20)
-          end, "false or a number of columns (20 or more)"),
+          width = opt(positive, "nil, a fraction below 1 or a number of columns"),
+          zoom = COLUMNS,
+          wrap = WRAP,
         },
       },
-      top = {
-        fields = {
-          height = opt(function(v)
-            return type(v) == "number" and v > 0
-          end, "a fraction below 1 or a number of rows"),
-          zoom = opt(function(v)
-            return type(v) == "number" and v > 0
-          end, "a fraction below 1 or a number of rows"),
-          wrap = opt(function(v)
-            return v == false or (whole(v) and v >= 20)
-          end, "false or a number of columns (20 or more)"),
-        },
-      },
+      top = { fields = { height = ROWS, zoom = ROWS, wrap = WRAP } },
       auto_open = BOOL,
       hints = BOOL,
       focus = BOOL,
       auto_close = BOOL,
-      mode = opt(function(v)
-        return v == "compact" or v == "oneline" or v == "expanded"
-      end, '"compact", "oneline" or "expanded"'),
-      style = opt(function(v)
-        return v == "box" or v == "bar"
-      end, '"box" or "bar"'),
+      mode = one_of(M.MODES),
+      style = one_of({ "box", "bar" }),
       bar = opt(function(v)
         return v == false or (type(v) == "string" and vim.fn.strdisplaywidth(v) <= 2)
       end, "false or a string of 1 or 2 columns"),
     },
   },
   keys = {
-    fields = {
-      close = KEY,
-      next_turn = KEY,
-      prev_turn = KEY,
-      reload = KEY,
-      quote = KEY,
-      oneline = KEY,
-      compact = KEY,
-      expanded = KEY,
-      cycle = KEY,
-      zoom = KEY,
-      layout = KEY,
-      help = KEY,
-    },
+    fields = vim.tbl_map(function()
+      return KEY
+    end, M.defaults.keys),
   },
   truncate = {
     or_false = true,
-    fields = { lines = LIMIT, open_latest = BOOL },
+    fields = { lines = COUNT, open_latest = BOOL },
   },
   heading = {
     fields = {
-      format = FORMAT,
-      icons = { or_false = true, fields = { user = ICON, agent = ICON } },
+      format = opt(
+        heading.valid,
+        "a heading format, or a table of user and agent formats (placeholders: n, total, icon, name, time, duration, model, input, output)"
+      ),
+      icons = { or_false = true, fields = { user = STRING, agent = STRING } },
       pad = BOOL,
     },
   },
@@ -304,14 +289,7 @@ function M.setup(opts)
   if #M.problems > 0 then
     vim.notify("eunoe: setup(): " .. table.concat(M.problems, "; "), vim.log.levels.WARN)
   end
-  local merged = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts)
-  if opts.truncate == false then
-    merged.truncate = false
-  end
-  if type(opts.heading) == "table" and opts.heading.icons == false then
-    merged.heading.icons = false
-  end
-  M.options = merged
+  M.options = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), opts)
 end
 
 return M

@@ -98,20 +98,46 @@ function M.register_reader(name, reader)
   require("eunoe.readers").register(name, reader)
 end
 
+---@param turns eunoe.Turn[]
+---@param n integer? All of them by default.
+---@return eunoe.Turn[]
+local function newest(turns, n)
+  return n and #turns > n and vim.list_slice(turns, #turns - n + 1) or turns
+end
+
 --- The turns of the current session, oldest first.
 ---@param opts { n: integer? }? `n`: only the last n turns.
 ---@param cb fun(turns: eunoe.Turn[], session: eunoe.Session)
 function M.turns(opts, cb)
-  opts = opts or {}
   M.load(function(s, turns)
-    if opts.n and #turns > opts.n then
-      turns = vim.list_slice(turns, #turns - opts.n + 1)
-    end
-    cb(turns, s)
+    cb(newest(turns, opts and opts.n), s)
   end)
 end
 
+-- nf-md-robot, for agents without an icon.
+local ROBOT = "\u{f06a9}"
+
+--- Who speaks in a session, as its headings show it.
+---@param name string The reader's name.
+---@param reader eunoe.Reader|table
+---@return { prompt: eunoe.Speaker, reply: eunoe.Speaker }
+local function speakers(name, reader)
+  local icons = config.options.heading.icons
+  return {
+    prompt = { name = "You", hl = "EunoeUser", icon = icons and icons.user },
+    reply = {
+      name = type(reader.speaker) == "string" and reader.speaker or "Agent",
+      hl = require("eunoe.highlight").agent_group(name, reader.color),
+      icon = icons and (icons.agent or reader.icon or ROBOT),
+    },
+  }
+end
+
 local showing_all = false
+
+local function reload()
+  M.open()
+end
 
 --- Open (or refresh) the conversation split.
 ---@param opts { all: boolean?, parent: boolean?, focus: boolean? }?
@@ -121,43 +147,18 @@ function M.open(opts)
     showing_all = opts.all
   end
   M.load(function(s, turns)
-    local o = config.options
-    local total = #turns
-    if not showing_all and o.turns and total > o.turns then
-      turns = vim.list_slice(turns, total - o.turns + 1)
-    end
-    local view = require("eunoe.view")
+    local options = config.options
     local reader = require("eunoe.readers").get(s.reader) or {}
-    local icons = o.heading.icons
-    view.show(turns, {
-      name = ("eunoe://%s/%s"):format(s.reader, s.id),
-      total = total,
-      truncate = o.truncate,
-      layouts = { top = o.view.top, right = o.view.right },
-      hints = o.view.hints,
-      focus = opts.focus == nil and o.view.focus or opts.focus,
-      auto_close = o.view.auto_close,
-      bar = o.view.bar,
-      style = o.view.style,
-      mode = o.view.mode,
+    local focus = opts.focus
+    if focus == nil then
+      focus = options.view.focus
+    end
+    require("eunoe.view").show({
+      turns = newest(turns, not showing_all and options.turns or nil),
+      total = #turns,
       session = { reader = s.reader, id = s.id, label = reader.label },
-      heading = o.heading,
-      keys = o.keys,
-      agent = type(reader.speaker) == "string" and reader.speaker or nil,
-      speakers = {
-        prompt = { hl = "EunoeUser", icon = icons and icons.user },
-        reply = {
-          hl = require("eunoe.highlight").agent_group(s.reader, reader.color),
-          icon = icons and (icons.agent or reader.icon or view.ROBOT),
-        },
-      },
-      handlers = {
-        close = M.close,
-        reload = function()
-          M.open()
-        end,
-      },
-    })
+      speakers = speakers(s.reader, reader),
+    }, { focus = focus, reload = reload })
   end, { parent = opts.parent })
 end
 
@@ -174,41 +175,36 @@ function M.auto_open()
   M.open({ parent = true, focus = false })
 end
 
---- The split's mode, or switch it: "compact", "oneline" or "expanded".
---- Switching opens the split if it's closed.
+--- Read or switch what the split keeps: its mode or its layout.
+---@param what "mode"|"layout"
+---@param values string[]
 ---@param name string?
----@return string mode The mode (after switching).
-function M.mode(name)
-  local view = require("eunoe.view")
-  local win = view.current()
+---@param set fun(win: integer, name: string)
+---@return string
+local function switch(what, values, name, set)
+  local state = require("eunoe.state")
   if name == nil then
-    if win then
-      return view.mode(win)
-    end
-    return view.kept_mode or config.options.view.mode
+    return state[what]()
   end
-  if not view.MODES[name] then
-    error(('eunoe.mode(): expected "compact", "oneline" or "expanded", got %s'):format(vim.inspect(name)), 2)
+  if not vim.tbl_contains(values, name) then
+    error(("eunoe.%s(): expected %s, got %s"):format(what, config.choices(values), vim.inspect(name)), 3)
   end
+  local win = state.current()
   if win then
-    view.set_mode(win, name)
+    set(win, name)
   else
-    view.kept_mode = name
+    state.kept[what] = name
     M.open()
   end
   return name
 end
 
---- Zoom the split to its layout's `zoom` (for long code lines), or back. Opens
---- the split if it's closed, zoomed.
-function M.zoom()
-  local view = require("eunoe.view")
-  if view.current() then
-    view.toggle_zoom()
-  else
-    view.zoom_next = true
-    M.open()
-  end
+--- The split's mode, or switch it: "oneline", "compact" or "expanded".
+--- Switching opens the split if it's closed.
+---@param name string?
+---@return string mode The mode (after switching).
+function M.mode(name)
+  return (switch("mode", config.MODES, name, require("eunoe.view").set_mode))
 end
 
 --- The split's layout, or switch it: "top" (full width, above the editor)
@@ -217,21 +213,20 @@ end
 ---@param name string?
 ---@return string layout The layout (after switching).
 function M.layout(name)
-  local view = require("eunoe.view")
-  local win, buf = view.current()
-  if name == nil then
-    return buf and view.state[buf].layout or view.layout or config.options.view.layout
-  end
-  if not view.LAYOUTS[name] then
-    error(('eunoe.layout(): expected "top" or "right", got %s'):format(vim.inspect(name)), 2)
-  end
+  return (switch("layout", config.LAYOUTS, name, require("eunoe.view").set_layout))
+end
+
+--- Zoom the split to its layout's `zoom` (for long code lines), or back. Opens
+--- the split if it's closed, zoomed.
+function M.zoom()
+  local state = require("eunoe.state")
+  local win = state.current()
   if win then
-    view.set_layout(win, name)
+    require("eunoe.view").toggle_zoom(win)
   else
-    view.layout = name
+    state.kept.zoom = true
     M.open()
   end
-  return name
 end
 
 --- Status data of the eunoe split in this tab page, for status lines:
@@ -241,9 +236,7 @@ end
 --- fires when it changes.
 ---@return eunoe.Status?
 function M.status()
-  local view = require("eunoe.view")
-  local _, buf = view.current()
-  return buf and view.status(buf) or nil
+  return require("eunoe.state").status()
 end
 
 --- Close the conversation split.
@@ -254,7 +247,7 @@ end
 --- Open the split, or close it when it's open.
 ---@param opts { all: boolean? }?
 function M.toggle(opts)
-  if require("eunoe.view").current() then
+  if require("eunoe.state").current() then
     M.close()
   else
     M.open(opts or { all = false })

@@ -1,11 +1,13 @@
 local h = require("helpers")
 local readers = require("eunoe.readers")
 local eunoe = require("eunoe")
+local state = require("eunoe.state")
 local view = require("eunoe.view")
 
 --- Run `fn` with a fresh registry and `vim.notify` captured; restore after.
 local function isolated(fn)
   readers._reset()
+  require("eunoe.config").setup({})
   local notify, notes = vim.notify, {}
   vim.notify = function(msg, level)
     notes[#notes + 1] = { msg = msg, level = level }
@@ -87,9 +89,9 @@ return {
       })
       eunoe.open()
       h.wait(function()
-        return view.current() ~= nil
+        return state.current() ~= nil
       end)
-      local _, buf = view.current()
+      local buf = select(2, state.current()).buf
       h.eq(vim.api.nvim_buf_get_name(buf), "eunoe://fake/s1")
       local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
       h.truthy(text:find("Hi from fake", 1, true), text)
@@ -165,7 +167,7 @@ return {
         end)
         h.eq(notes[1].level, vim.log.levels.ERROR)
         h.truthy(notes[1].msg:find(case.expect), notes[1].msg)
-        h.eq(view.current(), nil)
+        h.eq(state.current(), nil)
       end)
     end
   end,

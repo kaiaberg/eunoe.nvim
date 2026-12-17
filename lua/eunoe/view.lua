@@ -1,27 +1,25 @@
 --- The conversation buffer: rendering turns into Markdown with truncation
 --- folds, and the split that shows it.
+local config = require("eunoe.config")
 local format = require("eunoe.format")
 local tpl = require("eunoe.heading")
 local layout = require("eunoe.layout")
 local render = require("eunoe.render")
+local state = require("eunoe.state")
 local text = require("eunoe.text")
 
 local M = {}
 
--- Per-buffer state: rendered data, keyed by buffer number.
-M.state = {}
-
 --- The closed message fold, in one-line mode: the heading with its colors,
 --- then the start of the message.
----@param st table
+---@param st eunoe.State
 ---@param m eunoe.Message
 ---@param width integer Columns for the whole line.
 ---@return [string, string][]
 function M.message_line(st, m, width)
   local sp = st.speakers[m.role]
-  local h = st.heading or {}
   local r = st.rendered
-  local pad = h.pad ~= false and r.field_widths or nil
+  local pad = st.config.heading.pad and r.field_widths or nil
   local chunks = tpl.render(r.formats[m.role], m.values, pad)
   local shown = text.width(tpl.text(chunks))
   if pad and shown < r.heading_width then
@@ -45,7 +43,7 @@ end
 --- Fold text: a message in one-line mode, or how many lines a truncation
 --- fold hides.
 function M.foldtext()
-  local st = M.state[vim.api.nvim_get_current_buf()]
+  local st = state.of()
   local m = st and render.message_at(st.rendered, vim.v.foldstart)
   if m and m.line == vim.v.foldstart then
     local width = vim.api.nvim_win_get_width(0)
@@ -56,66 +54,23 @@ function M.foldtext()
   return vim.fn.foldtext()
 end
 
-local function find_win(buf)
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if vim.api.nvim_win_get_buf(win) == buf then
-      return win
-    end
-  end
+-- Each mode is a fold level, in the order of `config.MODES`: one line per
+-- message, compact (messages open, long text cut to `truncate.lines` and the
+-- rest folded), everything open.
+local LEVEL = {}
+for i, name in ipairs(config.MODES) do
+  LEVEL[name] = i - 1
 end
 
---- The eunoe window in the current tab page, if any.
----@return integer? win, integer? buf
-function M.current()
-  for buf in pairs(M.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      local win = find_win(buf)
-      if win then
-        return win, buf
-      end
-    else
-      M.state[buf] = nil
-    end
-  end
-end
-
---- The layouts: "top" (a band across the top) and "right" (a column at the
---- right).
----@type table<string, boolean>
-M.LAYOUTS = { top = true, right = true }
-
---- The modes: one line per message, compact (messages open, long text cut
---- to `truncate.lines`), everything open. Each is a fold level, and the
---- compact mode's cut text is folded.
-M.ONELINE, M.COMPACT, M.EXPANDED = 0, 1, 2
-M.MODES = { oneline = M.ONELINE, compact = M.COMPACT, expanded = M.EXPANDED }
-M.MODE_ORDER = { "oneline", "compact", "expanded" }
-
---- The mode of a fold level (`zr` can go past 2: still expanded).
----@param level integer
----@return "oneline"|"compact"|"expanded"
-function M.mode_of(level)
-  if level <= M.ONELINE then
-    return "oneline"
-  elseif level == M.COMPACT then
-    return "compact"
-  end
-  return "expanded"
-end
-
--- The mode kept across reloads and reopening; nil until the mode is first
--- set, so `view.mode` decides.
-M.kept_mode = nil
-
---- Set the fold level of the eunoe window for a mode. In compact mode the
+--- Set the fold level of the eunoe window for its mode. In compact mode the
 --- newest reply's truncation fold is opened (`truncate.open_latest`).
 ---@param win integer
----@param name "oneline"|"compact"|"expanded"
-function M.set_level(win, name)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
-  vim.wo[win].foldlevel = M.MODES[name]
-  local latest = st and st.rendered.messages[#st.rendered.messages]
-  if name == "compact" and st and st.open_latest and latest and latest.fold then
+---@param st eunoe.State
+local function set_level(win, st)
+  vim.wo[win].foldlevel = LEVEL[st.mode]
+  local truncate = st.config.truncate
+  local latest = st.rendered.messages[#st.rendered.messages]
+  if st.mode == "compact" and truncate and truncate.open_latest and latest and latest.fold then
     vim.api.nvim_win_call(win, function()
       vim.cmd(("silent! %dfoldopen"):format(latest.fold))
     end)
@@ -158,66 +113,6 @@ local function fill(win)
   end)
 end
 
---- The mode of the eunoe window.
----@param win integer
----@return "oneline"|"compact"|"expanded"
-function M.mode(win)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
-  return st and st.mode or M.kept_mode or require("eunoe.config").options.view.mode
-end
-
----@class eunoe.Status
----@field buf integer The eunoe buffer.
----@field agent string The agent's display name ("Claude Code").
----@field reader string The reader's name ("claude").
----@field session string The session id.
----@field turns integer Turns shown.
----@field total integer Turns in the session.
----@field mode "oneline"|"compact"|"expanded"
----@field turn integer? Turn at the cursor.
----@field role "prompt"|"reply"? Message at the cursor.
----@field speaker string? Its speaker's name ("You", "Claude").
----@field loaded integer When the session was read (seconds since the epoch).
----@field zoomed boolean Whether the split is zoomed.
-
---- Status data of an eunoe buffer, computed now.
----@param buf integer
----@return eunoe.Status?
-function M.status(buf)
-  local st = M.state[buf]
-  if not st then
-    return nil
-  end
-  local win = find_win(buf)
-  local session = st.session or {}
-  local m = win and render.message_at(st.rendered, vim.api.nvim_win_get_cursor(win)[1])
-  return {
-    buf = buf,
-    agent = session.label or session.reader or "Agent",
-    reader = session.reader or "",
-    session = session.id or "",
-    turns = #st.turns,
-    total = st.total,
-    mode = st.mode,
-    turn = m and m.turn,
-    role = m and m.role,
-    speaker = m and st.names[m.role],
-    loaded = st.loaded,
-    zoomed = st.zoomed ~= false,
-  }
-end
-
---- Refresh `b:eunoe_status` and fire `User EunoeStatus` when it changed.
----@param buf integer
-function M.update_status(buf)
-  local status = M.status(buf)
-  if not status or vim.deep_equal(vim.b[buf].eunoe_status, status) then
-    return
-  end
-  vim.b[buf].eunoe_status = status
-  vim.api.nvim_exec_autocmds("User", { pattern = "EunoeStatus", modeline = false, data = status })
-end
-
 local function apply_folds(win, st)
   vim.api.nvim_win_call(win, function()
     vim.cmd("silent! normal! zE")
@@ -230,37 +125,23 @@ local function apply_folds(win, st)
       vim.cmd(("%d,%dfold"):format(m.line, m.stop))
     end
   end)
-  M.set_level(win, st.mode)
+  set_level(win, st)
 end
-
---- Default icons: nf-md-robot for agents without their own.
-M.ROBOT = "\u{f06a9}"
-
----@class eunoe.Speaker
----@field icon string|false? Icon before the name; false or nil for none.
----@field hl string Highlight group of the heading line.
-
----@class eunoe.Decorations
----@field style "box"|"bar"? A box around each message (default) or a bar next to it.
----@field width integer? Columns of the box, from the left column's end.
 
 --- Color the headings' speaker parts (`{icon}`, `{name}` and `**bold**`
 --- spans, see `eunoe.heading`) and keep Markdown out of the rest of the
---- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons. In box style, also the top border's fill
---- after the heading and the bottom border over the blank line after each
---- message; the left side is in 'statuscolumn' (|M.statuscolumn()|).
----@param buf integer
----@param rendered eunoe.Rendered
----@param speakers { prompt: eunoe.Speaker, reply: eunoe.Speaker }
----@param deco eunoe.Decorations?
-function M.decorate(buf, rendered, speakers, deco)
-  deco = deco or {}
+--- heading: `[opus-5-5]` is a link to Treesitter. Draw the icons. In box
+--- style, also the top border's fill after the heading and the bottom border
+--- over the blank line after each message; the left side is in
+--- 'statuscolumn' (`M.statuscolumn()`).
+---@param st eunoe.State
+function M.decorate(st)
+  local buf, rendered, width = st.buf, st.rendered, st.box_width
   local ns = require("eunoe.highlight").ns
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local box = deco.style ~= "bar"
-  local width = deco.width or 60
+  local box = st.config.view.style ~= "bar"
   for _, m in ipairs(rendered.messages) do
-    local sp = speakers[m.role]
+    local sp = st.speakers[m.role]
     local row = m.line - 1
     if box then
       -- ╭─ 38 · You ──────── (╭─ is in the statuscolumn)
@@ -315,10 +196,8 @@ function M.decorate(buf, rendered, speakers, deco)
   end
 end
 
---- The characters of the left column, per row kind and style.
-M.LEFT = {
-  box = { top = "╭─", body = "│ ", bottom = "╰─" },
-}
+-- The left column of a box, per kind of row.
+local BOX = { top = "╭─", body = "│ ", bottom = "╰─" }
 
 --- 'statuscolumn' of the eunoe window: the left side of each message's
 --- box (`╭─`, `│ `, `╰─`), or the bar in bar style, in the speaker's
@@ -336,7 +215,7 @@ end
 ---@param virtnum integer 0 for a line's first row, more for wrapped rows, less for virtual lines.
 ---@return string text, string? hl
 function M.left_column(win, lnum, virtnum)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local st = state.of(win)
   if not st or st.left == 0 then
     return ""
   end
@@ -355,19 +234,16 @@ function M.left_column(win, lnum, virtnum)
   else
     kind = "body"
   end
-  local bar = (st.bar or "▎") .. " "
-  local text
-  if st.style == "bar" or kind == "oneline" then
-    text = kind == "bottom" and "  " or bar
-  else
-    text = M.LEFT.box[kind]
+  local hl = st.speakers[m.role].hl
+  if st.config.view.style ~= "bar" and BOX[kind] then
+    return BOX[kind], hl
   end
-  return text, st.speakers[m.role].hl
+  return kind == "bottom" and "  " or (st.config.view.bar or "▎") .. " ", hl
 end
 
 local function set_win_options(win, st)
   local wo = vim.wo[win]
-  if st.hints then
+  if st.config.view.hints then
     wo.winbar = "%!v:lua.require'eunoe.view'.winbar()"
   end
   wo.foldmethod = "manual"
@@ -391,10 +267,9 @@ end
 
 --- Jump to the next (`dir` = 1) or previous (-1) turn, or with a count that
 --- many turns.
----@param buf integer
 ---@param dir 1|-1
-function M.jump(buf, dir)
-  local st = M.state[buf]
+function M.jump(dir)
+  local st = state.of()
   local row = vim.api.nvim_win_get_cursor(0)[1]
   -- The first lines of the turns on that side, the nearest one first.
   local targets, last_turn = {}, nil
@@ -467,7 +342,7 @@ local function quote_target(st, eunoe_win)
   for _, win in ipairs(candidates) do
     if win and win ~= 0 and win ~= eunoe_win and vim.api.nvim_win_is_valid(win) then
       local buf = vim.api.nvim_win_get_buf(win)
-      if not M.state[buf] and vim.api.nvim_win_get_config(win).relative == "" then
+      if not state.bufs[buf] and vim.api.nvim_win_get_config(win).relative == "" then
         return win
       end
     end
@@ -522,8 +397,7 @@ end
 
 --- Quote the Visual selection of the eunoe buffer into the prompt window.
 function M.quote_visual()
-  local buf = vim.api.nvim_get_current_buf()
-  local st = M.state[buf]
+  local st = state.of()
   local mode = vim.fn.mode()
   local v, c = vim.fn.getpos("v"), vim.fn.getpos(".")
   vim.api.nvim_feedkeys(vim.keycode("<Esc>"), "nx", false)
@@ -536,7 +410,7 @@ function M.quote_visual()
   end
   local l1, c1, l2, c2 = p1[2], p1[3], p2[2], p2[3]
   local function get_line(l)
-    return vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1] or ""
+    return vim.api.nvim_buf_get_lines(st.buf, l - 1, l, false)[1] or ""
   end
   if mode == "v" then
     -- Include the whole last character (multibyte).
@@ -556,64 +430,6 @@ function M.quote_visual()
     return vim.notify("eunoe: no window to quote into", vim.log.levels.WARN)
   end
   M.insert_quote(target, text)
-end
-
----@param keys table<string, string|false>
-local function set_keymaps(buf, handlers, keys)
-  local function map(mode, name, rhs, desc)
-    local lhs = keys[name]
-    if lhs then
-      vim.keymap.set(mode, lhs, rhs, { buffer = buf, nowait = true, silent = true, desc = desc })
-    end
-  end
-  map("n", "close", handlers.close, "eunoe: close")
-  map("n", "next_turn", function()
-    M.jump(buf, 1)
-  end, "eunoe: next turn")
-  map("n", "prev_turn", function()
-    M.jump(buf, -1)
-  end, "eunoe: previous turn")
-  map("n", "reload", handlers.reload, "eunoe: reload")
-  -- Mode keys set their mode; the current mode's key does nothing.
-  map("n", "oneline", function()
-    M.set_mode(vim.api.nvim_get_current_win(), "oneline")
-  end, "eunoe: one line per message")
-  map("n", "compact", function()
-    M.set_mode(vim.api.nvim_get_current_win(), "compact")
-  end, "eunoe: a few lines per message")
-  map("n", "expanded", function()
-    M.set_mode(vim.api.nvim_get_current_win(), "expanded")
-  end, "eunoe: everything open")
-  map("n", "cycle", function()
-    M.cycle_mode()
-  end, "eunoe: next mode")
-  map("n", "zoom", function()
-    M.toggle_zoom()
-  end, "eunoe: zoom the split, and back")
-  map("n", "layout", function()
-    M.toggle_layout()
-  end, "eunoe: switch the layout, top or right")
-  map("n", "help", M.help, "eunoe: keys in :help")
-  -- zR and zM are the expanded and one-line modes. zr and zm step the fold
-  -- level: run them as usual, then follow the level with the mode.
-  for z, name in pairs({ zR = "expanded", zM = "oneline" }) do
-    vim.keymap.set("n", z, function()
-      M.apply_mode(vim.api.nvim_get_current_win(), name)
-      M.update_status(buf)
-    end, { buffer = buf, silent = true, desc = "eunoe: " .. z .. " (and refresh the status)" })
-  end
-  for _, z in ipairs({ "zr", "zm" }) do
-    vim.keymap.set("n", z, function()
-      vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. z)
-      local win = vim.api.nvim_get_current_win()
-      local name = M.mode_of(vim.wo[win].foldlevel)
-      if name ~= M.mode(win) then
-        M.apply_mode(win, name)
-      end
-      M.update_status(buf)
-    end, { buffer = buf, silent = true, desc = "eunoe: " .. z .. " (and refresh the status)" })
-  end
-  map("x", "quote", M.quote_visual, "eunoe: quote into the prompt")
 end
 
 --- Open the split at its end: the end of the newest message is at the bottom
@@ -707,7 +523,7 @@ end
 --- The wrap and box widths for the window, its layout and its mode.
 ---@return integer|false wrap, integer box_width
 local function widths(win, st)
-  local width, wrap = layout.text_width(win, st.left), st.layouts[st.layout].wrap
+  local width, wrap = layout.text_width(win, st.left), st.config.view[st.layout].wrap
   return layout.wrap_width(width, wrap, st.mode == "compact"), layout.box_width(width, wrap, st.widest or 0)
 end
 
@@ -715,17 +531,16 @@ end
 --- text, boxes and folds.
 ---@param win integer
 local function draw(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  local st = M.state[buf]
+  local st = state.of(win)
+  local buf = st.buf
   st.wrap = widths(win, st)
   local rendered = render.render(st.turns, {
     -- Only compact mode cuts text into folds.
-    truncate = st.mode == "compact" and st.truncate or false,
+    truncate = st.mode == "compact" and st.config.truncate,
     total = st.total,
     wrap = st.wrap,
-    agent = st.agent,
-    heading = st.heading,
-    icons = { prompt = st.speakers.prompt.icon, reply = st.speakers.reply.icon },
+    heading = st.config.heading,
+    speakers = st.speakers,
   })
   st.rendered = rendered
   st.widest = 0
@@ -741,7 +556,7 @@ local function draw(win)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, rendered.lines)
   vim.bo[buf].modifiable = false
   vim.bo[buf].modified = false
-  M.decorate(buf, rendered, st.speakers, { style = st.style, width = st.box_width })
+  M.decorate(st)
   apply_folds(win, st)
 end
 
@@ -749,7 +564,7 @@ end
 --- keeping the view.
 ---@param win integer
 local function redraw(win)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local st = state.of(win)
   local saved = save_view(win, st)
   draw(win)
   restore_view(win, st, saved)
@@ -759,7 +574,7 @@ end
 --- width, and leave no empty rows under the end.
 ---@param win integer
 local function refit(win)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local st = state.of(win)
   local wrap, box_width = widths(win, st)
   if wrap ~= st.wrap or box_width ~= st.box_width then
     redraw(win)
@@ -772,18 +587,14 @@ end
 --- width), so entering or leaving it draws the split again.
 ---@param win integer
 ---@param name "oneline"|"compact"|"expanded"
-function M.apply_mode(win, name)
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
-  M.kept_mode = name
-  if not st then
-    return
-  end
+local function apply_mode(win, name)
+  local st = state.of(win)
   local was = st.mode
-  st.mode = name
+  st.mode, state.kept.mode = name, name
   if (name == "compact") ~= (was == "compact") then
     redraw(win)
   else
-    M.set_level(win, name)
+    set_level(win, st)
   end
 end
 
@@ -793,10 +604,10 @@ end
 ---@param win integer
 ---@param name "oneline"|"compact"|"expanded"
 function M.set_mode(win, name)
-  if M.mode(win) == name then
+  if state.of(win).mode == name then
     return
   end
-  M.apply_mode(win, name)
+  apply_mode(win, name)
   if name == "oneline" then
     fill(win)
   else
@@ -804,19 +615,7 @@ function M.set_mode(win, name)
       vim.cmd("normal! zt")
     end)
   end
-  M.update_status(vim.api.nvim_win_get_buf(win))
-end
-
---- The next mode: one-line → compact → expanded → one-line.
----@param win integer?
-function M.cycle_mode(win)
-  win = win or vim.api.nvim_get_current_win()
-  local cur = M.mode(win)
-  for i, name in ipairs(M.MODE_ORDER) do
-    if name == cur then
-      return M.set_mode(win, M.MODE_ORDER[i % #M.MODE_ORDER + 1])
-    end
-  end
+  state.update_status()
 end
 
 --- After windows were resized (`WinResized`): draw eunoe windows again
@@ -826,12 +625,11 @@ end
 function M.on_resized(wins)
   for _, win in ipairs(wins) do
     if vim.api.nvim_win_is_valid(win) then
-      local buf = vim.api.nvim_win_get_buf(win)
-      local st = M.state[buf]
+      local st = state.of(win)
       if st then
         if st.zoomed and layout.size(win, st.layout) ~= st.zoomed then
           st.zoomed = false
-          M.update_status(buf)
+          state.update_status()
         end
         refit(win)
       end
@@ -854,30 +652,23 @@ function M.setup_resize()
   })
 end
 
---- Set by `eunoe.zoom()` to open the split zoomed.
-M.zoom_next = nil
-
 --- Zoom the eunoe window to its layout's `zoom` (for long code lines), or
 --- back to the size it had before.
----@param win integer?
+---@param win integer
 function M.toggle_zoom(win)
-  win = win or M.current()
-  local st = win and M.state[vim.api.nvim_win_get_buf(win)]
-  if not st then
-    return
-  end
+  local st = state.of(win)
   if st.zoomed then
     st.zoomed = false
     layout.set_size(win, st.layout, st.normal_size)
   else
     st.normal_size = layout.size(win, st.layout)
-    layout.set_size(win, st.layout, layout.zoomed_size(st.layout, st.layouts[st.layout]))
+    layout.set_size(win, st.layout, layout.zoomed_size(st.layout, st.config.view[st.layout]))
     -- The zoomed size (it may be less than asked for, on a small screen).
     st.zoomed = layout.size(win, st.layout)
   end
   -- WinResized comes later; render now, so the window is right at once.
   refit(win)
-  M.update_status(vim.api.nvim_win_get_buf(win))
+  state.update_status()
 end
 
 --- `:help eunoe-keys`.
@@ -888,40 +679,13 @@ function M.help()
   end
 end
 
---- The hints, in order; the ones that don't fit are left out from the
---- end. `help` goes at the right end and always stays.
-M.HINTS = {
-  {
-    keys = { "oneline" },
-    mode = "oneline",
-    text = "one-line",
-    on = function(st, win)
-      return M.mode(win) == "oneline"
-    end,
-  },
-  {
-    keys = { "compact" },
-    mode = "compact",
-    text = "compact",
-    on = function(st, win)
-      return M.mode(win) == "compact"
-    end,
-  },
-  {
-    keys = { "expanded" },
-    mode = "expanded",
-    text = "expanded",
-    on = function(st, win)
-      return M.mode(win) == "expanded"
-    end,
-  },
-  {
-    keys = { "zoom" },
-    text = "zoom",
-    on = function(st)
-      return st.zoomed ~= false
-    end,
-  },
+-- The hints, in order; the ones that don't fit are left out from the end.
+-- `keys` are names in `config.keys`, `mode` is the mode a key sets.
+local HINTS = {
+  { keys = { "oneline" }, text = "one-line", mode = "oneline" },
+  { keys = { "compact" }, text = "compact", mode = "compact" },
+  { keys = { "expanded" }, text = "expanded", mode = "expanded" },
+  { keys = { "zoom" }, text = "zoom" },
   { keys = { "next_turn", "prev_turn" }, text = "turns" },
   { keys = { "quote" }, text = "quote" },
   { keys = { "cycle" }, text = "next mode" },
@@ -933,31 +697,36 @@ local function esc(text)
   return (text:gsub("%%", "%%%%"))
 end
 
---- The hint items of a window: `{ key, text, on, default }`, keys from the
---- config. `layout` shows the layout in brackets, e.g. "layout[top]"; `help`
---- goes at the right end.
----@return { key: string, text: string, on: boolean, default: boolean }[] items, table? layout, { key: string, text: string }? help
-function M.hint_items(st, win)
-  local items = {}
-  for _, hint in ipairs(M.HINTS) do
-    local ks = {}
+---@class eunoe.Hint
+---@field key string
+---@field text string
+---@field on boolean? The mode or the zoom that's on.
+---@field default boolean? The mode `view.mode` opens in: its label is underlined.
+
+--- The hints of a window, without the unmapped keys.
+---@param st eunoe.State
+---@return eunoe.Hint[] items
+---@return eunoe.Hint? layout Shows the layout in brackets: "layout[top]".
+---@return eunoe.Hint? help
+function M.hint_items(st)
+  local keys, items = st.config.keys, {}
+  for _, hint in ipairs(HINTS) do
+    local mapped = {}
     for _, name in ipairs(hint.keys) do
-      if st.keys[name] then
-        ks[#ks + 1] = st.keys[name]
-      end
+      mapped[#mapped + 1] = keys[name] or nil
     end
-    if #ks > 0 then
+    if #mapped > 0 then
       items[#items + 1] = {
-        key = table.concat(ks, " "),
+        key = table.concat(mapped, " "),
         text = hint.text,
-        on = hint.on and hint.on(st, win) or false,
-        -- The mode `view.mode` opens in: its label is underlined.
-        default = hint.mode ~= nil and hint.mode == require("eunoe.config").options.view.mode,
+        on = hint.mode == st.mode or (hint.text == "zoom" and st.zoomed ~= false),
+        default = hint.mode == st.config.view.mode,
       }
     end
   end
-  local layout = st.keys.layout and { key = st.keys.layout, text = "layout[" .. st.layout .. "]", on = false } or nil
-  return items, layout, st.keys.help and { key = st.keys.help, text = "help", on = false } or nil
+  return items,
+    keys.layout and { key = keys.layout, text = "layout[" .. st.layout .. "]" } or nil,
+    keys.help and { key = keys.help, text = "help" } or nil
 end
 
 --- 'winbar' of the eunoe window: key hints, the current mode and zoom
@@ -965,11 +734,11 @@ end
 ---@return string
 function M.winbar()
   local win = vim.g.statusline_winid
-  local st = M.state[vim.api.nvim_win_get_buf(win)]
+  local st = state.of(win)
   if not st then
     return ""
   end
-  local items, layout, help = M.hint_items(st, win)
+  local items, layout_hint, help = M.hint_items(st)
   local room = vim.api.nvim_win_get_width(win) - 1
   local function w(item)
     return text.width(item.key) + 1 + text.width(item.text)
@@ -999,8 +768,8 @@ function M.winbar()
   local bar = " " .. table.concat(parts, "%#EunoeHint#  ")
   -- The layout is the first to go: it only shows when the hints fit too.
   local right = {}
-  if layout and room >= w(layout) + (help and 2 or 0) then
-    right[#right + 1] = piece(layout)
+  if layout_hint and room >= w(layout_hint) + (help and 2 or 0) then
+    right[#right + 1] = piece(layout_hint)
   end
   if help then
     right[#right + 1] = piece(help) .. " "
@@ -1019,8 +788,8 @@ end
 ---@param zoomed boolean?
 ---@return integer win
 local function open_window(buf, old, zoomed)
-  local st = M.state[buf]
-  local opts = st.layouts[st.layout]
+  local st = state.bufs[buf]
+  local opts = st.config.view[st.layout]
   st.normal_size = layout.normal_size(st.layout, opts, st.left)
   local win = layout.open(buf, st.layout, zoomed and layout.zoomed_size(st.layout, opts) or st.normal_size)
   st.zoomed = zoomed and layout.size(win, st.layout) or false
@@ -1040,35 +809,115 @@ end
 ---@param win integer
 ---@param name "top"|"right"
 function M.set_layout(win, name)
-  local buf = vim.api.nvim_win_get_buf(win)
-  local st = M.state[buf]
-  if not st or st.layout == name then
+  local st = state.of(win)
+  if st.layout == name then
     return
   end
   local saved = save_view(win, st)
-  st.layout, M.layout = name, name
-  local new = open_window(buf, win)
+  st.layout, state.kept.layout = name, name
+  local new = open_window(st.buf, win)
   draw(new)
   restore_view(new, st, saved)
-  M.update_status(buf)
+  state.update_status()
 end
 
---- `gl`: the split to the other layout, `top` or `right`.
----@param win integer?
-function M.toggle_layout(win)
-  win = win or M.current()
-  local st = win and M.state[vim.api.nvim_win_get_buf(win)]
+--- Close the eunoe split in the current tab page and return to the window
+--- it was opened from.
+function M.close()
+  local win, st = state.current()
   if not st then
     return
   end
-  M.set_layout(win, st.layout == "top" and "right" or "top")
+  local prev = st.prev_win
+  if #vim.api.nvim_tabpage_list_wins(0) == 1 then
+    vim.cmd("enew")
+  else
+    vim.api.nvim_win_close(win, true)
+  end
+  if vim.api.nvim_win_is_valid(prev) then
+    vim.api.nvim_set_current_win(prev)
+  end
+end
+
+local function jump(dir)
+  return function()
+    M.jump(dir)
+  end
+end
+
+local function mode(name)
+  return function(win)
+    M.set_mode(win, name)
+  end
+end
+
+local function next_mode(win)
+  M.set_mode(win, config.MODES[(LEVEL[state.of(win).mode] + 1) % #config.MODES + 1])
+end
+
+local function other_layout(win)
+  M.set_layout(win, state.of(win).layout == "top" and "right" or "top")
+end
+
+local function reload(win)
+  state.of(win).reload()
+end
+
+-- The keys of the split: the name in `config.keys`, a description, and what
+-- to do with the window.
+local KEYS = {
+  { "close", "close", M.close },
+  { "next_turn", "next turn", jump(1) },
+  { "prev_turn", "previous turn", jump(-1) },
+  { "reload", "reload", reload },
+  { "oneline", "one line per message", mode("oneline") },
+  { "compact", "a few lines per message", mode("compact") },
+  { "expanded", "everything open", mode("expanded") },
+  { "cycle", "next mode", next_mode },
+  { "zoom", "zoom the split, and back", M.toggle_zoom },
+  { "layout", "switch the layout, top or right", other_layout },
+  { "help", "keys in :help", M.help },
+  { "quote", "quote into the prompt", M.quote_visual, mode = "x" },
+}
+
+---@param buf integer
+---@param keys table<string, string|false>
+local function set_keymaps(buf, keys)
+  local function map(mode, lhs, desc, fn, nowait)
+    vim.keymap.set(mode, lhs, function()
+      fn(vim.api.nvim_get_current_win())
+    end, { buffer = buf, nowait = nowait, silent = true, desc = "eunoe: " .. desc })
+  end
+  for _, key in ipairs(KEYS) do
+    local name, desc, fn = unpack(key)
+    if keys[name] then
+      map(key.mode or "n", keys[name], desc, fn, true)
+    end
+  end
+  -- zR and zM are the expanded and one-line modes. zr and zm step the fold
+  -- level (`zr` can go past the last mode): run them as usual, then follow
+  -- the level with the mode.
+  for z, name in pairs({ zR = "expanded", zM = "oneline" }) do
+    map("n", z, z .. " (and refresh the status)", function(win)
+      apply_mode(win, name)
+      state.update_status()
+    end)
+  end
+  for _, z in ipairs({ "zr", "zm" }) do
+    map("n", z, z .. " (and refresh the status)", function(win)
+      vim.cmd("normal! " .. (vim.v.count > 0 and vim.v.count or "") .. z)
+      local name = config.MODES[math.min(vim.wo[win].foldlevel + 1, #config.MODES)]
+      if name ~= state.of(win).mode then
+        apply_mode(win, name)
+      end
+      state.update_status()
+    end)
+  end
 end
 
 --- The buffer of a conversation: Markdown, read-only, wiped with its window.
----@param handlers table
----@param keys table<string, string|false>
 ---@return integer buf
-local function create_buffer(handlers, keys)
+local function create_buffer()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.bo[buf].swapfile = false
@@ -1076,85 +925,66 @@ local function create_buffer(handlers, keys)
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = buf,
     callback = function()
-      M.state[buf] = nil
+      state.bufs[buf] = nil
     end,
   })
   vim.api.nvim_create_autocmd("CursorMoved", {
     buffer = buf,
-    callback = function()
-      M.update_status(buf)
-    end,
+    callback = state.update_status,
   })
-  set_keymaps(buf, handlers, keys)
+  set_keymaps(buf, config.options.keys)
   return buf
 end
 
 --- Show a conversation as it was just read: open the split, or put it in
 --- the one that's open. Everything that only changes how it looks (mode,
 --- size, layout) draws it again without coming here.
----@param turns eunoe.Turn[]
----@param opts { auto_close: boolean?, style: "box"|"bar"?, session: { reader: string, id: string, label: string? }?, mode: string?, name: string, total: integer?, truncate: table|false, layouts: table?, layout: string?, hints: boolean?, focus: boolean, handlers: table, keys: table?, agent: string?, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker }?, bar: string|false?, heading: eunoe.HeadingOpts? }
+---@param conversation { turns: eunoe.Turn[], total: integer, session: { reader: string, id: string, label: string? }, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker } } `total` counts the turns left out too.
+---@param opts { focus: boolean, reload: fun() }
 ---@return integer win, integer buf
-function M.show(turns, opts)
-  local config = require("eunoe.config")
-  local win, buf = M.current()
-  local old = buf and M.state[buf]
-  local style = opts.style == "bar" and "bar" or "box"
-  local bar = type(opts.bar) == "string" and opts.bar ~= "" and opts.bar or nil
-  -- The mode and the layout are kept across reloads and closing; the
-  -- options are for the first time.
-  M.kept_mode = M.kept_mode or opts.mode or config.options.view.mode
-  M.layout = opts.layout or M.layout or config.options.view.layout
-  buf = buf or create_buffer(opts.handlers, opts.keys or config.defaults.keys)
-  pcall(vim.api.nvim_buf_set_name, buf, opts.name)
+function M.show(conversation, opts)
+  local options, kept = config.options, state.kept
+  local win, old = state.current()
+  local buf = old and old.buf or create_buffer()
+  local session, bar = conversation.session, options.view.bar
+  pcall(vim.api.nvim_buf_set_name, buf, ("eunoe://%s/%s"):format(session.reader, session.id))
   require("eunoe.highlight").setup()
 
+  -- The mode and the layout are kept across reloads and closing; the
+  -- options are for the first time.
+  kept.mode = kept.mode or options.view.mode
+  kept.layout = kept.layout or options.view.layout
   local st = {
-    -- The conversation.
-    turns = turns,
-    total = math.max(opts.total or 0, #turns),
-    session = opts.session,
+    buf = buf,
+    turns = conversation.turns,
+    total = conversation.total,
+    session = session,
+    speakers = conversation.speakers,
     loaded = os.time(),
-    agent = opts.agent,
-    names = { prompt = "You", reply = opts.agent or "Agent" },
-    speakers = opts.speakers or { prompt = { hl = "EunoeUser" }, reply = { hl = "EunoeAgent" } },
-    -- The options.
-    heading = opts.heading,
-    truncate = opts.truncate,
-    open_latest = opts.truncate and opts.truncate.open_latest,
-    style = style,
-    bar = bar,
-    -- Columns of the left column: the box's side, or the bar (unless it's
-    -- off).
-    left = (style == "box" or bar) and 2 or 0,
-    layouts = opts.layouts or config.options.view,
-    keys = opts.keys or config.defaults.keys,
-    hints = opts.hints ~= false,
-    -- The window: how it looks now, and the one eunoe was opened from (for
-    -- quoting).
-    mode = M.kept_mode,
-    layout = M.layout,
+    reload = opts.reload,
+    config = options,
+    -- The box's side, or the bar (unless it's off).
+    left = (options.view.style ~= "bar" or (bar and bar ~= "")) and 2 or 0,
+    mode = kept.mode,
+    layout = kept.layout,
     zoomed = old and old.zoomed or false,
     normal_size = old and old.normal_size,
     prev_win = old and old.prev_win or vim.api.nvim_get_current_win(),
   }
-  M.state[buf] = st
+  state.bufs[buf] = st
 
-  -- `eunoe.zoom()` with the split closed: open it zoomed.
-  local zoomed = M.zoom_next
-  M.zoom_next = nil
   if not win or old.layout ~= st.layout then
-    win = open_window(buf, win, not win and zoomed)
+    win = open_window(buf, win, not win and kept.zoom)
   end
+  kept.zoom = nil
   draw(win)
   place_cursor(win, st)
   M.setup_resize()
   if opts.focus then
     vim.api.nvim_set_current_win(win)
   end
-  M.auto_close = opts.auto_close ~= false
   M.setup_auto_close()
-  M.update_status(buf)
+  state.update_status()
   return win, buf
 end
 
@@ -1162,8 +992,6 @@ end
 --- `:wq` in the `Ctrl+G` editor must end the editor, which the agent
 --- waits for. Only quitting counts (`:q`, `:wq`, `:x`, `ZZ`, `:q!`, via
 --- `QuitPre`), not `:close` or `:only`, and only in a non-eunoe window.
-M.auto_close = true
-
 -- Replaced in tests: what runs when the last window to keep is eunoe's.
 function M._quit()
   -- No bang: unsaved hidden buffers still stop it, as for any `:q`.
@@ -1181,7 +1009,7 @@ function M.close_if_alone()
     return
   end
   for _, w in ipairs(wins) do
-    if not M.state[vim.api.nvim_win_get_buf(w)] then
+    if not state.of(w) then
       return
     end
   end
@@ -1205,7 +1033,7 @@ function M.setup_auto_close()
   vim.api.nvim_create_autocmd("QuitPre", {
     group = group,
     callback = function()
-      quitting = M.auto_close and not M.state[vim.api.nvim_get_current_buf()]
+      quitting = config.options.view.auto_close and not state.of()
       -- A quit that fails (unsaved changes) closes no window: forget it.
       vim.schedule(function()
         quitting = false
@@ -1221,24 +1049,6 @@ function M.setup_auto_close()
       end
     end,
   })
-end
-
---- Close the eunoe split in the current tab page and return to the window
---- it was opened from.
-function M.close()
-  local win, buf = M.current()
-  if not win then
-    return
-  end
-  local prev = M.state[buf] and M.state[buf].prev_win
-  if #vim.api.nvim_tabpage_list_wins(0) == 1 then
-    vim.cmd("enew")
-  else
-    vim.api.nvim_win_close(win, true)
-  end
-  if prev and vim.api.nvim_win_is_valid(prev) then
-    vim.api.nvim_set_current_win(prev)
-  end
 end
 
 return M

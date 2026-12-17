@@ -32,16 +32,26 @@ end
 --- Close every window but one, wipe eunoe's buffers and forget what it
 --- keeps between openings.
 function M.reset()
-  local view = require("eunoe.view")
+  local state = require("eunoe.state")
   vim.cmd("silent! only")
   vim.cmd("enew!")
-  for buf in pairs(view.state) do
+  for buf in pairs(state.bufs) do
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_delete(buf, { force = true })
     end
   end
-  view.state = {}
-  view.kept_mode, view.layout, view.zoom_next = nil, nil, nil
+  state.bufs, state.kept = {}, {}
+end
+
+--- Speakers for `render()` and the split.
+---@param agent string?
+---@param icons { user: string?, agent: string? }?
+function M.speakers(agent, icons)
+  icons = icons or {}
+  return {
+    prompt = { name = "You", hl = "EunoeUser", icon = icons.user },
+    reply = { name = agent or "Agent", hl = "EunoeAgent", icon = icons.agent },
+  }
 end
 
 --- The folds of cut text: `{ first, last }` lines of each.
@@ -58,41 +68,33 @@ function M.folds(rendered)
 end
 
 --- Show turns in the split, focused, in the "right" layout unless `o` says
---- otherwise.
+--- otherwise. Sets eunoe's options.
 ---@param turns eunoe.Turn[]
----@param o table? Options by their short names: `view.*`, `width`, `wrap` (of the right layout), `height` (of the top one), `keys`, `truncate`, `heading`; and `agent`, `speakers`, `session`, `total`, `focus`.
+---@param o table? Options by their short names: `view.*`, `width`, `wrap` (of the right layout), `height` (of the top one), `keys`, `truncate`, `heading`; and `speakers`, `session`, `total`.
 ---@return integer win, integer buf
 function M.show(turns, o)
   o = o or {}
-  local view, defaults = require("eunoe.view"), require("eunoe.config").defaults
-  local function pick(value, default)
-    if value == nil then
-      return default
+  local config, state = require("eunoe.config"), require("eunoe.state")
+  local view = { right = { width = o.width, wrap = o.wrap }, top = { height = o.height }, layout = "right" }
+  for _, name in ipairs({ "layout", "mode", "style", "bar", "hints", "auto_close" }) do
+    if o[name] ~= nil then
+      view[name] = o[name]
     end
-    return value
   end
-  return view.show(turns, {
-    name = "eunoe://test/" .. math.random(1e9),
-    layout = o.layout or "right",
-    layouts = {
-      right = { width = o.width, wrap = pick(o.wrap, 80), zoom = 0.9 },
-      top = { height = o.height or 0.4, wrap = false, zoom = 0.9 },
-    },
-    truncate = pick(o.truncate, { lines = 4, open_latest = true }),
-    focus = pick(o.focus, true),
-    handlers = { close = view.close, reload = function() end },
-    keys = vim.tbl_extend("force", defaults.keys, o.keys or {}),
-    mode = o.mode,
-    style = o.style,
-    bar = pick(o.bar, defaults.view.bar),
-    hints = o.hints,
-    auto_close = o.auto_close,
-    heading = o.heading,
-    agent = o.agent,
-    speakers = o.speakers,
-    session = o.session,
-    total = o.total,
-  })
+  local truncate = o.truncate
+  if truncate == nil then
+    truncate = { lines = 4, open_latest = true }
+  end
+  config.setup({ view = view, keys = o.keys, truncate = truncate, heading = o.heading })
+  if o.layout then
+    state.kept.layout = o.layout
+  end
+  return require("eunoe.view").show({
+    turns = turns,
+    total = o.total or #turns,
+    session = o.session or { reader = "test", id = tostring(math.random(1e9)) },
+    speakers = o.speakers or M.speakers(),
+  }, { focus = o.focus ~= false, reload = function() end })
 end
 
 return M

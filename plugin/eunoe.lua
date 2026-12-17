@@ -3,8 +3,26 @@ if vim.g.loaded_eunoe then
 end
 vim.g.loaded_eunoe = true
 
-local MODES = { "compact", "oneline", "expanded" }
-local LAYOUTS = { "top", "right" }
+-- The values of `:Eunoe mode` and `:Eunoe layout`.
+local function values(what)
+  local config = require("eunoe.config")
+  return ({ mode = config.MODES, layout = config.LAYOUTS })[what]
+end
+
+--- `:Eunoe mode` and `:Eunoe layout`: say what it is, or switch it.
+local function setting(what)
+  return function(name)
+    local eunoe = require("eunoe")
+    if not name then
+      return vim.notify(("eunoe: %s %s"):format(what, eunoe[what]()))
+    end
+    if not vim.tbl_contains(values(what), name) then
+      local known = table.concat(values(what), ", ")
+      return vim.notify(("eunoe: unknown %s %q (%s)"):format(what, name, known), vim.log.levels.ERROR)
+    end
+    eunoe[what](name)
+  end
+end
 
 local subcommands = {
   all = function()
@@ -13,24 +31,8 @@ local subcommands = {
   zoom = function()
     require("eunoe").zoom()
   end,
-  layout = function(name)
-    if not name then
-      return vim.notify("eunoe: layout " .. require("eunoe").layout())
-    end
-    if not vim.tbl_contains(LAYOUTS, name) then
-      return vim.notify(("eunoe: unknown layout %q (top, right)"):format(name), vim.log.levels.ERROR)
-    end
-    require("eunoe").layout(name)
-  end,
-  mode = function(name)
-    if not name then
-      return vim.notify("eunoe: mode " .. require("eunoe").mode())
-    end
-    if not vim.tbl_contains(MODES, name) then
-      return vim.notify(("eunoe: unknown mode %q (compact, oneline, expanded)"):format(name), vim.log.levels.ERROR)
-    end
-    require("eunoe").mode(name)
-  end,
+  layout = setting("layout"),
+  mode = setting("mode"),
 }
 
 vim.api.nvim_create_user_command("Eunoe", function(cmd)
@@ -49,8 +51,7 @@ end, {
   complete = function(lead, line)
     local words = vim.split(line, "%s+", { trimempty = true })
     local done = #words - (lead == "" and 0 or 1) -- words before the one being typed
-    local values = { mode = MODES, layout = LAYOUTS }
-    local choices = done == 1 and vim.tbl_keys(subcommands) or (done == 2 and values[words[2]]) or {}
+    local choices = done == 1 and vim.tbl_keys(subcommands) or (done == 2 and vim.deepcopy(values(words[2]))) or {}
     table.sort(choices)
     return vim.tbl_filter(function(s)
       return s:find(lead, 1, true) == 1

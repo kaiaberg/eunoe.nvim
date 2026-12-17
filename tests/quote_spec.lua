@@ -1,5 +1,6 @@
 local h = require("helpers")
 local render = require("eunoe.render")
+local state = require("eunoe.state")
 local view = require("eunoe.view")
 
 local reset = h.reset
@@ -111,7 +112,7 @@ return {
   end,
   ["> in Visual mode quotes into the window eunoe was opened from"] = function()
     local prompt_win, prompt_buf, win, buf = setup({ "My prompt" }, 1, TURNS)
-    local r = view.state[buf].rendered
+    local r = state.bufs[buf].rendered
     local l = find(r, "2. Render.")
     vim.api.nvim_win_set_cursor(win, { l, 0 })
     vim.cmd("normal Vj>")

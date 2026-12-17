@@ -2,6 +2,7 @@
 -- auto-open.
 local h = require("helpers")
 local layout = require("eunoe.layout")
+local state = require("eunoe.state")
 local view = require("eunoe.view")
 
 local reset = h.reset
@@ -50,7 +51,7 @@ end
 
 --- Display width of the widest buffer line in a message (not a heading).
 local function widest_text(buf)
-  local st = view.state[buf]
+  local st = state.bufs[buf]
   local w = 0
   for lnum in pairs(st.rendered.info) do
     local l = st.rendered.lines[lnum]
@@ -102,8 +103,8 @@ return {
     with_columns(200, function()
       local win, buf = show()
       h.eq(vim.api.nvim_win_get_width(win), 83)
-      h.eq(view.state[buf].wrap, 80)
-      h.eq(view.state[buf].box_width, 81)
+      h.eq(state.bufs[buf].wrap, 80)
+      h.eq(state.bufs[buf].box_width, 81)
       h.truthy(widest_text(buf) <= 80, "prose wraps at 80")
     end)
   end,
@@ -112,19 +113,19 @@ return {
       local win, buf = show()
       vim.api.nvim_win_set_width(win, 50)
       settle()
-      h.eq(view.state[buf].wrap, 47)
+      h.eq(state.bufs[buf].wrap, 47)
       h.truthy(widest_text(buf) <= 47, "rewrapped at 47: " .. widest_text(buf))
       vim.api.nvim_win_set_width(win, 120)
       settle()
-      h.eq(view.state[buf].wrap, 80)
+      h.eq(state.bufs[buf].wrap, 80)
       h.truthy(widest_text(buf) <= 80)
-      h.eq(view.state[buf].box_width, 118, "the box grows toward the code line, up to the window")
+      h.eq(state.bufs[buf].box_width, 118, "the box grows toward the code line, up to the window")
     end)
   end,
   ["resize: the cursor stays on its word, open folds stay open"] = function()
     with_columns(200, function()
       local win, buf = show({ mode = "compact" })
-      local st = view.state[buf]
+      local st = state.bufs[buf]
       -- The second reply is truncated; open it and put the cursor in it.
       local folds = h.folds(st.rendered)
       local fold = folds[#folds][1]
@@ -136,7 +137,7 @@ return {
       end
       -- Source position of the cursor: its message and byte.
       local function source_pos()
-        local s = view.state[buf]
+        local s = state.bufs[buf]
         local c = vim.api.nvim_win_get_cursor(win)
         local info = s.rendered.info[c[1]]
         return info.message, info.src, c[2] + info.delta
@@ -146,7 +147,7 @@ return {
       vim.api.nvim_win_set_width(win, 50)
       settle()
       h.eq({ source_pos() }, before, "same source position")
-      folds = h.folds(view.state[buf].rendered)
+      folds = h.folds(state.bufs[buf].rendered)
       h.eq(vim.fn.foldclosed(folds[#folds][1]), -1, "the opened fold is still open")
       h.truthy(vim.fn.foldclosed(folds[1][1]) ~= -1, "the others stay closed")
     end)
@@ -158,15 +159,15 @@ return {
       settle()
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_width(win), 180)
-      local st = view.state[buf]
+      local st = state.bufs[buf]
       h.eq(st.wrap, 80)
       h.truthy(widest_text(buf) <= 80)
       h.eq(st.box_width, #CODE + 1)
-      h.eq(view.status(buf).zoomed, true)
+      h.eq(state.status().zoomed, true)
       h.eq(vim.b[buf].eunoe_status.zoomed, true)
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_width(win), 70, "the width before zooming")
-      h.eq(view.status(buf).zoomed, false)
+      h.eq(state.status().zoomed, false)
     end)
   end,
   ["zoom: resizing by hand ends it"] = function()
@@ -175,7 +176,7 @@ return {
       view.toggle_zoom(win)
       vim.api.nvim_win_set_width(win, 100)
       settle()
-      h.eq(view.status(buf).zoomed, false)
+      h.eq(state.status().zoomed, false)
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_width(win), 180, "zooms again")
     end)
@@ -188,10 +189,10 @@ return {
       vim.cmd("normal gz")
       h.eq(vim.api.nvim_win_get_width(win), 83)
       view.close()
-      view.zoom_next = true
+      state.kept.zoom = true
       win, buf = show()
       h.eq(vim.api.nvim_win_get_width(win), 180, "opened zoomed")
-      h.eq(view.status(buf).zoomed, true)
+      h.eq(state.status().zoomed, true)
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_width(win), 83, "back to the normal width")
     end)
@@ -199,22 +200,22 @@ return {
   ["compact: the top layout wraps at the window's width, not at wrap"] = function()
     with_columns(200, function()
       local _, buf = show({ layout = "top" })
-      local st = view.state[buf]
+      local st = state.bufs[buf]
       h.eq(st.mode, "compact")
       h.truthy(st.wrap > 80, "wider than the column layout's 80: " .. st.wrap)
       h.truthy(widest_text(buf) <= st.wrap, "wrapped at " .. st.wrap)
       h.truthy(widest_text(buf) > 80, "and uses the width")
-      local win = view.current()
+      local win = state.current()
       view.set_mode(win, "expanded")
-      h.eq(view.state[buf].wrap, false, "expanded keeps the lines of a top layout")
+      h.eq(state.bufs[buf].wrap, false, "expanded keeps the lines of a top layout")
       view.close()
     end)
   end,
   ["compact: truncate = false shows every line, wrapped"] = function()
     with_columns(200, function()
       local _, buf = show({ truncate = false })
-      h.eq(view.state[buf].mode, "compact")
-      h.eq(h.folds(view.state[buf].rendered), {})
+      h.eq(state.bufs[buf].mode, "compact")
+      h.eq(h.folds(state.bufs[buf].rendered), {})
       view.close()
     end)
   end,
@@ -237,8 +238,8 @@ return {
     with_columns(200, function()
       local win, buf = show()
       local function on()
-        local st = view.state[buf]
-        local items = view.hint_items(st, win)
+        local st = state.bufs[buf]
+        local items = view.hint_items(st)
         local out = {}
         for _, item in ipairs(items) do
           if item.on then
@@ -261,7 +262,7 @@ return {
       local _, buf = show()
       local function defaults()
         local out = {}
-        for _, item in ipairs((view.hint_items(view.state[buf], view.current()))) do
+        for _, item in ipairs((view.hint_items(state.bufs[buf]))) do
           if item.default then
             out[#out + 1] = item.text
           end
@@ -370,9 +371,9 @@ return {
         eunoe.auto_open()
         -- Let the lookup finish.
         vim.wait(300, function()
-          return view.current() ~= nil
+          return state.current() ~= nil
         end, 5)
-        return view.current() ~= nil
+        return state.current() ~= nil
       end
       config.setup({ view = { focus = true } })
       sessions_file(ctx.chain[1])
@@ -391,9 +392,9 @@ return {
       h.eq(try(), false, "only a session by cwd")
       eunoe.open()
       h.wait(function()
-        return view.current() ~= nil
+        return state.current() ~= nil
       end)
-      h.truthy(view.current(), ":Eunoe does find it")
+      h.truthy(state.current(), ":Eunoe does find it")
       reset()
       sessions_file(nil)
       h.eq(try(), false, "no session")
@@ -410,32 +411,32 @@ return {
   ["layout: top by default, full width, as tall as view.top.height"] = function()
     with_columns(200, function()
       local win, buf = show({ layout = "top" })
-      h.eq(view.state[buf].layout, "top")
+      h.eq(state.bufs[buf].layout, "top")
       h.eq(vim.api.nvim_win_get_width(win), 200)
       h.eq(vim.api.nvim_win_get_height(win), layout.normal_size("top", { height = 0.4 }, 2))
       h.eq(vim.wo[win].winfixheight, true)
       h.eq(vim.wo[win].winfixwidth, false)
-      h.eq(view.state[buf].box_width, 197, "the boxes take the full width, less the left column")
+      h.eq(state.bufs[buf].box_width, 197, "the boxes take the full width, less the left column")
     end)
   end,
   ["gl: switches the layout; the place, the folds and the buffer stay"] = function()
     with_columns(200, function()
       local win, buf = show({ layout = "top" })
       vim.api.nvim_win_set_cursor(win, { 7, 0 })
-      local message = view.state[buf].rendered.info[7].message
-      view.toggle_layout(win)
-      local new, same_buf = view.current()
+      local message = state.bufs[buf].rendered.info[7].message
+      view.set_layout(win, "right")
+      local new, st = state.current()
       h.truthy(new and new ~= win, "a new window")
-      h.eq(same_buf, buf, "the same buffer")
-      h.eq(view.state[buf].layout, "right")
+      h.eq(st.buf, buf, "the same buffer")
+      h.eq(state.bufs[buf].layout, "right")
       h.eq(vim.api.nvim_win_get_width(new), 83, "the column, as wide as the text")
       h.eq(vim.wo[new].winfixwidth, true)
       h.eq(#vim.api.nvim_tabpage_list_wins(0), 2, "the old window is closed")
-      local at = view.state[buf].rendered.info[vim.api.nvim_win_get_cursor(new)[1]]
+      local at = state.bufs[buf].rendered.info[vim.api.nvim_win_get_cursor(new)[1]]
       h.eq(at.message, message, "the cursor stays in its message")
-      view.toggle_layout(new)
-      local back = view.current()
-      h.eq(view.state[buf].layout, "top")
+      view.set_layout(new, "top")
+      local back = state.current()
+      h.eq(state.bufs[buf].layout, "top")
       h.eq(vim.api.nvim_win_get_height(back), layout.normal_size("top", { height = 0.4 }, 2))
       h.eq(#vim.api.nvim_tabpage_list_wins(0), 2)
     end)
@@ -446,9 +447,9 @@ return {
       local prompt = vim.api.nvim_get_current_win()
       view.set_layout(win, "right")
       h.eq(vim.api.nvim_get_current_win(), prompt, "from the prompt, the focus stays there")
-      vim.api.nvim_set_current_win((view.current()))
-      view.toggle_layout()
-      h.eq(vim.api.nvim_get_current_win(), view.current(), "from the split, it stays in the split")
+      vim.api.nvim_set_current_win((state.current()))
+      vim.cmd("normal gl")
+      h.eq(vim.api.nvim_get_current_win(), state.current(), "from the split, it stays in the split")
     end)
   end,
   ["zoom: in the top layout it's the height, the width stays"] = function()
@@ -458,7 +459,7 @@ return {
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_height(win), layout.zoomed_size("top", { zoom = 0.9 }))
       h.eq(vim.api.nvim_win_get_width(win), 200)
-      h.eq(view.status(buf).zoomed, true)
+      h.eq(state.status().zoomed, true)
       view.toggle_zoom(win)
       h.eq(vim.api.nvim_win_get_height(win), normal, "back to the height before")
     end)
@@ -516,7 +517,7 @@ return {
       view.toggle_zoom(win)
       vim.api.nvim_win_set_height(win, 12)
       settle()
-      h.eq(view.status(buf).zoomed, false)
+      h.eq(state.status().zoomed, false)
     end)
   end,
   ["layout: a new layout starts unzoomed"] = function()
@@ -524,8 +525,8 @@ return {
       local win, buf = show({ layout = "top" })
       view.toggle_zoom(win)
       view.set_layout(win, "right")
-      h.eq(view.status(buf).zoomed, false)
-      h.eq(vim.api.nvim_win_get_width((view.current())), 83)
+      h.eq(state.status().zoomed, false)
+      h.eq(vim.api.nvim_win_get_width((state.current())), 83)
     end)
   end,
   ["hints: the layout in brackets, next to help; the first to go when narrow"] = function()
@@ -533,7 +534,7 @@ return {
       local win = show({ layout = "top" })
       h.truthy(hint_text(win):find("gl layout%[top%]  g%? help $"), hint_text(win))
       view.set_layout(win, "right")
-      local right = view.current()
+      local right = state.current()
       vim.api.nvim_win_set_width(right, 120)
       settle()
       h.truthy(hint_text(right):find("gl layout%[right%]  g%? help $"), hint_text(right))
@@ -550,26 +551,26 @@ return {
   ["redraw: the load time, window options and mappings stay; a reload sets the time"] = function()
     with_columns(200, function()
       local win, buf = show()
-      view.state[buf].loaded = 1000
+      state.bufs[buf].loaded = 1000
       vim.wo[win].number = true
       vim.keymap.set("n", "q", "<Nop>", { buffer = buf, desc = "mine" })
       vim.api.nvim_win_set_width(win, 50)
       settle()
       view.toggle_zoom(win)
       view.set_mode(win, "expanded")
-      h.eq(view.status(buf).loaded, 1000)
+      h.eq(state.status().loaded, 1000)
       h.eq(vim.wo[win].number, true)
       h.eq(vim.fn.maparg("q", "n", false, true).desc, "mine")
       view.set_layout(win, "top")
-      h.eq(view.status(buf).loaded, 1000, "the other layout too")
+      h.eq(state.status().loaded, 1000, "the other layout too")
       show()
-      h.truthy(view.status(buf).loaded > 1000, "read again")
+      h.truthy(state.status().loaded > 1000, "read again")
     end)
   end,
   ["eunoe.layout(): the kept layout when the split is closed"] = function()
     with_columns(200, function()
       local win = show({ layout = "top" })
-      view.toggle_layout(win)
+      view.set_layout(win, "right")
       view.close()
       h.eq(require("eunoe").layout(), "right", "the one it will open in")
     end)
@@ -580,7 +581,7 @@ return {
       show({ layout = "top" })
       h.eq(eunoe.layout(), "top")
       h.eq(eunoe.layout("right"), "right")
-      h.eq(view.state[vim.api.nvim_win_get_buf((view.current()))].layout, "right")
+      h.eq(state.bufs[vim.api.nvim_win_get_buf((state.current()))].layout, "right")
       local ok, err = pcall(eunoe.layout, "middle")
       h.eq(ok, false)
       h.truthy(err:find('expected "top" or "right"', 1, true), err)

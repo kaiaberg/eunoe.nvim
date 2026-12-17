@@ -37,19 +37,18 @@ local M = {}
 --- (`claude-opus-5-5` is `opus-5-5`), which the heading shows already.
 ---@param turn eunoe.Turn
 ---@param role "prompt"|"reply"
----@param name string
----@param icon string|false|nil
+---@param speaker eunoe.Speaker
 ---@param total integer
 ---@return table<string, string?>
-local function heading_values(turn, role, name, icon, total)
-  local v = { n = tostring(turn.n), total = tostring(total), name = name, icon = icon or nil }
+local function heading_values(turn, role, speaker, total)
+  local v = { n = tostring(turn.n), total = tostring(total), name = speaker.name, icon = speaker.icon or nil }
   if role == "prompt" then
     v.time = format.clock(turn.time)
   else
     -- Without a prompt, the turn's time is the reply's.
     v.time = format.clock(turn.reply_time or (not turn.prompt and turn.time or nil))
     v.duration = format.duration(turn.duration_ms)
-    local prefix = name:lower() .. "-"
+    local prefix = speaker.name:lower() .. "-"
     v.model = turn.model and vim.startswith(turn.model, prefix) and turn.model:sub(#prefix + 1) or turn.model
     v.input = format.tokens(turn.input_tokens)
     v.output = format.tokens(turn.output_tokens)
@@ -77,19 +76,18 @@ end
 
 --- Render turns into lines and messages.
 ---@param turns eunoe.Turn[]
----@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, agent: string?, heading: eunoe.HeadingOpts?, icons: { prompt: string|false?, reply: string|false? }? }
+---@param opts { truncate: table|false|nil, total: integer?, wrap: integer|false|nil, heading: eunoe.HeadingOpts?, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker }? }
 ---@return eunoe.Rendered
 function M.render(turns, opts)
-  local hopts = opts.heading or {}
-  local icons = opts.icons or {}
-  local names = { prompt = "You", reply = opts.agent or "Agent" }
+  local speakers = opts.speakers or { prompt = { name = "You" }, reply = { name = "Agent" } }
+  local template = opts.heading and opts.heading.format
   local total = math.max(opts.total or 0, #turns)
   for _, turn in ipairs(turns) do
     total = math.max(total, turn.n)
   end
   local formats = {
-    prompt = tpl.for_role(hopts.format, "user"),
-    reply = tpl.for_role(hopts.format, "agent"),
+    prompt = tpl.for_role(template, "user"),
+    reply = tpl.for_role(template, "agent"),
   }
   local out = {
     lines = {},
@@ -105,7 +103,7 @@ function M.render(turns, opts)
     lines[#lines + 1] = l
   end
   local function message(turn, role, body_text)
-    local values = heading_values(turn, role, names[role], icons[role], total)
+    local values = heading_values(turn, role, speakers[role], total)
     local chunks, widths = tpl.render(formats[role], values)
     for src, w in pairs(widths) do
       out.field_widths[src] = math.max(out.field_widths[src] or 0, w)
