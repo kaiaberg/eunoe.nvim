@@ -410,7 +410,7 @@ end
 --- Show a conversation as it was just read: open the split, or put it in
 --- the one that's open. Everything that only changes how it looks (mode,
 --- size, layout) draws it again without coming here.
----@param conversation { turns: eunoe.Turn[], total: integer, session: { reader: string, id: string, label: string? }, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker } } `total` counts the turns left out too.
+---@param conversation { turns: eunoe.Turn[], total: integer, session: { reader: string, id: string, label: string?, transcript: string? }, speakers: { prompt: eunoe.Speaker, reply: eunoe.Speaker } } `total` counts the turns left out too.
 ---@param opts { focus: boolean, reload: fun() }
 ---@return integer win, integer buf
 function M.show(conversation, opts)

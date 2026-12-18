@@ -156,6 +156,17 @@ Keys in the split (buffer-local, see |eunoe-config-keys|):
 The usual fold commands open and close truncated text and messages: |za|,
 |zo|, |zc|, |zR| (everything open), |zM| (one line per message).
 
+                                                                   *eunoe-log*
+The split shows the conversation; the agent's log (its transcript, JSON
+Lines for Claude Code) has everything else. |:Eunoe-log| opens it in a
+new window, like |:help|, so `:q` closes the log and nothing else; a
+modifier such as |:tab| or |:vertical| places the window. It opens at its
+end, where the newest records are, with 'readonly' and
+'nomodifiable' set: the agent keeps writing to it, and an edit could
+clash with that. `:set modifiable noreadonly` if you mean it.
+'autoread' is on, so when Neovim checks the file (|:checktime|, on focus)
+it shows what the agent wrote since.
+
 ==============================================================================
 4. WHICH SESSION IT SHOWS                                      *eunoe-session*
 
@@ -277,6 +288,13 @@ quoted line is sent again.
 :Eunoe mode [{mode}]    Switch to `compact`, `oneline` or `expanded`
                         (|eunoe-modes|), opening the split if it is closed.
                         Without {mode}, show the current mode.
+
+                                                                  *:Eunoe-log*
+:[mods] Eunoe log       Open the session's log read-only in a new window
+                        (|eunoe-log|): the one the split shows, when it's
+                        open. {mods} such as |:tab|, |:vertical| or
+                        |:botright| place the window. From the split, the
+                        window it was opened from is split.
 
                                                              *:Eunoe-layout*
 :Eunoe layout [{layout}]
@@ -566,6 +584,12 @@ eunoe.layout({layout})
     Switch to `"top"` or `"right"` (|eunoe-layout|), opening the split if
     it is closed. Without {layout}, return the current layout (or, when
     the split is closed, the one it will open in).
+
+                                                                 *eunoe.log()*
+eunoe.log({opts})
+    Open the session's log read-only, like |:Eunoe-log|. {opts}: `mods`,
+    command modifiers as |nvim_cmd()| takes them, e.g. `{ tab = 1 }` or
+    `{ vertical = true }`.
 
                                                               *eunoe.status()*
 eunoe.status()

@@ -563,6 +563,64 @@ return {
     vim.cmd("normal q")
     h.eq(#vim.api.nvim_tabpage_list_wins(0), 1)
   end,
+  ["log: :Eunoe log opens it read-only, at its end, in a window that :q closes alone"] = function()
+    vim.opt.rtp:prepend(h.root)
+    vim.cmd("runtime plugin/eunoe.lua")
+    reset()
+    local prev = vim.api.nvim_get_current_win()
+    local editor = vim.api.nvim_get_current_buf()
+    local path = vim.fn.tempname() .. ".jsonl"
+    vim.fn.writefile({ "{}", "{}", "{}" }, path)
+    local win = show(TURNS, { session = { reader = "test", id = "log", transcript = path } })
+    vim.cmd("Eunoe log")
+    local log = vim.api.nvim_get_current_win()
+    h.truthy(log ~= prev and log ~= win, "a new window")
+    h.eq(vim.api.nvim_win_get_buf(prev), editor, "the editor window keeps its buffer")
+    h.eq(vim.api.nvim_buf_get_name(0), vim.uv.fs_realpath(path))
+    h.eq({ vim.bo.readonly, vim.bo.modifiable, vim.bo.autoread }, { true, false, true })
+    h.eq(vim.api.nvim_win_get_cursor(0)[1], 3, "at the end")
+    h.eq(vim.api.nvim_win_get_width(log), vim.api.nvim_win_get_width(prev), "the editor window was split, not eunoe's")
+
+    -- :q closes the log, not the editor, so auto_close stays out of it.
+    local autoclose = require("eunoe.autoclose")
+    local quit, quits = autoclose._quit, 0
+    autoclose._quit = function()
+      quits = quits + 1
+    end
+    vim.cmd("quit")
+    vim.wait(20)
+    autoclose._quit = quit
+    h.eq(quits, 0)
+    h.truthy(vim.api.nvim_win_is_valid(prev) and vim.api.nvim_win_is_valid(win), "the editor and the split stay")
+    reset()
+  end,
+  ["log: :Eunoe log takes modifiers; without a log it says so"] = function()
+    reset()
+    vim.opt.rtp:prepend(h.root)
+    vim.cmd("runtime plugin/eunoe.lua")
+    local path = vim.fn.tempname() .. ".jsonl"
+    vim.fn.writefile({ "{}" }, path)
+    show(TURNS, { session = { reader = "test", id = "log", transcript = path } })
+    vim.cmd("tab Eunoe log")
+    h.eq(#vim.api.nvim_list_tabpages(), 2)
+    h.eq(vim.api.nvim_buf_get_name(0), vim.uv.fs_realpath(path))
+    vim.cmd("tabclose")
+    local wins = #vim.api.nvim_tabpage_list_wins(0)
+    vim.cmd("vertical Eunoe log")
+    h.eq(#vim.api.nvim_tabpage_list_wins(0), wins + 1, "a new window")
+    reset()
+
+    local notify, got = vim.notify, nil
+    vim.notify = function(msg)
+      got = msg
+    end
+    show(TURNS)
+    local ok, err = pcall(vim.cmd, "Eunoe log")
+    vim.notify = notify
+    h.truthy(ok, err)
+    h.eq(got, "eunoe: the session has no log yet")
+    reset()
+  end,
   ["eunoe: :Eunoe end to end with a fake Claude Code parent"] = function()
     reset()
     local session = require("eunoe.session")

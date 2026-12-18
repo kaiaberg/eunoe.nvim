@@ -156,7 +156,7 @@ function M.open(opts)
     require("eunoe.view").show({
       turns = newest(turns, not showing_all and options.turns or nil),
       total = #turns,
-      session = { reader = s.reader, id = s.id, label = reader.label },
+      session = { reader = s.reader, id = s.id, label = reader.label, transcript = s.transcript },
       speakers = speakers(s.reader, reader),
     }, { focus = focus, reload = reload })
   end, { parent = opts.parent })
@@ -237,6 +237,20 @@ end
 ---@return eunoe.Status?
 function M.status()
   return require("eunoe.state").status()
+end
+
+--- Open the session's log (its transcript) read-only, at its end, in a new
+--- window: the one the split shows, when it's open.
+---@param opts { mods: table? }? `mods`: command modifiers such as `:tab` or `:vertical`, as `nvim_cmd()` takes them.
+function M.log(opts)
+  local mods = opts and opts.mods
+  local _, st = require("eunoe.state").current()
+  if st then
+    return require("eunoe.log").open(st.session.transcript, mods)
+  end
+  M.load(function(s)
+    require("eunoe.log").open(s.transcript, mods)
+  end)
 end
 
 --- Close the conversation split.

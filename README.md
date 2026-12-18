@@ -27,6 +27,7 @@ nothing anywhere and never changes the transcript.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+- [The raw log](#the-raw-log)
 - [Which session it shows](#which-session-it-shows)
 - [Long prompts and replies](#long-prompts-and-replies)
 - [Artifacts](#artifacts)
@@ -159,6 +160,17 @@ and the boxes grow to the widest line.
 Before the first prompt of a session there is nothing to show yet; eunoe
 says "No conversation yet".
 
+## The raw log
+
+The split shows the conversation; the agent's log (its transcript, JSON
+Lines for Claude Code) has everything else. `:Eunoe log` opens it in a new
+window, like `:help`, so `:q` closes the log and nothing else. Neovim's
+command modifiers place the window: `:tab Eunoe log`, `:vert Eunoe log`,
+`:botright Eunoe log`. It opens at its end, read-only and not modifiable,
+since the agent keeps writing to it (`:set modifiable noreadonly` if you
+mean it), and with `'autoread'`, so `:checktime` shows what the agent wrote
+since.
+
 ## Which session it shows
 
 - **Started from the agent:** after `Ctrl+G`, Neovim runs as a child of
@@ -280,6 +292,7 @@ quoted line is sent again.
 | `:Eunoe mode [mode]` | Switch to `compact`, `oneline` or `expanded`, or show the mode |
 | `:Eunoe zoom` | Zoom the split, and back |
 | `:Eunoe layout [layout]` | Switch to `top` or `right`, or show the layout |
+| `:Eunoe log` | Open the session's [log](#the-raw-log) read-only in a new window; `:tab Eunoe log` in a tab |
 | `:checkhealth eunoe` | Check the setup and the current session |
 
 ## Mappings
@@ -509,6 +522,7 @@ eunoe.toggle()
 eunoe.mode("oneline")     -- switch modes; eunoe.mode() returns the mode
 eunoe.zoom()              -- zoom the split, and back
 eunoe.layout("right")     -- switch the layout; eunoe.layout() returns it
+eunoe.log({ mods = { tab = 1 } }) -- the log, read-only (mods: as nvim_cmd() takes them)
 
 -- The current session's turns, oldest first, for pickers and other
 -- plugins. Each turn: { n = 6, prompt = "…", reply = "…", time = "…" },

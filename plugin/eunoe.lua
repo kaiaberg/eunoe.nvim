@@ -32,6 +32,9 @@ local subcommands = {
     require("eunoe").zoom()
   end,
   layout = setting("layout"),
+  log = function(_, cmd)
+    require("eunoe").log({ mods = cmd.smods })
+  end,
   mode = setting("mode"),
 }
 
@@ -44,7 +47,7 @@ vim.api.nvim_create_user_command("Eunoe", function(cmd)
   if not fn then
     return vim.notify(("eunoe: unknown subcommand %q"):format(sub), vim.log.levels.ERROR)
   end
-  fn(cmd.fargs[2])
+  fn(cmd.fargs[2], cmd)
 end, {
   nargs = "*",
   desc = "Show the agent's conversation",
