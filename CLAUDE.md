@@ -35,10 +35,11 @@ the current window.
   name → function.
 - `make fmt` formats with stylua (`lua/ plugin/ tests/`); CI checks the same with
   `stylua --check`, pinned to stylua 2.6.0.
-- `tests/docs_spec.lua` requires every config option in `:help` and in the
-  README defaults block, a `*eunoe.<name>()*` tag for every function on
-  `require("eunoe")`, help lines of at most 78 columns, and resolving
-  `|links|`.
+- `tests/docs_spec.lua` requires every config option (`SCHEMA` in
+  `config.lua`, which lists the nil defaults too) in `:help` and in the
+  defaults blocks of the README and the help, a `*eunoe.<name>()*` tag for
+  every function on `require("eunoe")`, help lines of at most 78 columns,
+  and resolving `|links|`.
 
 ## Headless gotchas
 

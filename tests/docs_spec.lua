@@ -28,6 +28,92 @@ local function lua_blocks()
   return blocks
 end
 
+--- Every option's dotted path, from the schema: it lists the options whose
+--- default is nil too, which `config.defaults` can't.
+---@return table<string, boolean>
+local function option_paths()
+  local paths = {}
+  local function walk(fields, prefix)
+    for k, schema in pairs(fields) do
+      local path = prefix .. k
+      if schema.fields then
+        walk(schema.fields, path .. ".")
+      else
+        paths[path] = true
+      end
+    end
+  end
+  walk(require("eunoe.config").SCHEMA, "")
+  return paths
+end
+
+--- The dotted paths a `setup({ ... })` defaults block sets, from its
+--- indentation: `nil` values count, which running the code would lose.
+---@param code string
+---@return table<string, boolean>
+local function block_paths(code)
+  local paths, stack = {}, {}
+  for line in code:gmatch("[^\n]+") do
+    local indent, key = line:match("^(%s*)([%w_]+)%s*=")
+    if key then
+      while #stack > 0 and stack[#stack].indent >= #indent do
+        table.remove(stack)
+      end
+      local names = vim.tbl_map(function(e)
+        return e.key
+      end, stack)
+      names[#names + 1] = key
+      paths[table.concat(names, ".")] = true
+      if line:match("=%s*{%s*$") then
+        stack[#stack + 1] = { indent = #indent, key = key }
+      end
+    end
+  end
+  return paths
+end
+
+--- The defaults block (`require("eunoe").setup({`) of each document.
+---@return { [1]: string, [2]: string }[]
+local function defaults_blocks()
+  return vim.tbl_filter(function(b)
+    return b[2]:match('^%s*require%("eunoe"%)%.setup%({%s*\n')
+  end, lua_blocks())
+end
+
+--- Whether the help documents the option `path`: a `path ~` heading, or
+--- `leaf` in backticks in the section of its nearest documented parent.
+---@param lines string[] The help file.
+---@param path string
+---@return boolean
+local function in_help(lines, path)
+  local heading = {}
+  for i, line in ipairs(lines) do
+    local name = line:match("^([%w_.]+) ~$")
+    if name then
+      heading[name] = i
+    end
+  end
+  if heading[path] then
+    return true
+  end
+  local parent, leaf = path:match("^(.*)%.([^.]+)$")
+  while parent and not heading[parent] do
+    parent = parent:match("^(.*)%.[^.]+$")
+  end
+  if not parent then
+    return false
+  end
+  for i = heading[parent] + 1, #lines do
+    if lines[i]:match(" ~$") then
+      return false
+    end
+    if lines[i]:find("`" .. leaf .. "`", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 return {
   ["every Lua example compiles"] = function()
     local blocks = lua_blocks()
@@ -88,18 +174,33 @@ return {
   ["every option, <Plug> mapping and API function is documented"] = function()
     vim.cmd("runtime plugin/eunoe.lua")
     local help, readme = read(HELP), read(root .. "/README.md")
-    local config = require("eunoe.config")
-    for key, value in pairs(config.defaults) do
-      local names = { key }
-      if type(value) == "table" then
-        names = vim.tbl_map(function(k)
-          return key .. "." .. k
-        end, vim.tbl_keys(value))
+    local options = option_paths()
+    h.truthy(vim.tbl_count(options) >= 25, "found " .. vim.tbl_count(options) .. " options")
+    h.eq(require("eunoe.config").validate(require("eunoe.config").defaults), {}, "the defaults fit the schema")
+    local help_lines = vim.fn.readfile(HELP)
+    for path in pairs(options) do
+      h.truthy(in_help(help_lines, path), path .. " undocumented in :help")
+    end
+    local blocks = defaults_blocks()
+    h.eq(
+      vim.tbl_map(function(b)
+        return b[1]
+      end, blocks),
+      { "README", "help" },
+      "one defaults block in each"
+    )
+    for _, b in ipairs(blocks) do
+      local set = block_paths(b[2])
+      for path in pairs(options) do
+        h.truthy(set[path], ("%s missing from the %s defaults"):format(path, b[1]))
       end
-      for _, name in ipairs(names) do
-        local leaf = name:match("[^.]+$")
-        h.truthy(help:find(name, 1, true) or help:find("`" .. leaf .. "`", 1, true), name .. " undocumented in :help")
-        h.truthy(readme:find(leaf .. " =", 1, true), name .. " missing from the README defaults")
+      -- Its names are options, or inside one (the templates of `heading.format`).
+      for path in pairs(set) do
+        local known = options[path]
+        for option in pairs(options) do
+          known = known or vim.startswith(path, option .. ".") or vim.startswith(option, path .. ".")
+        end
+        h.truthy(known, ("%s in the %s defaults is no option"):format(path, b[1]))
       end
     end
     for _, plug in ipairs({ "eunoe-toggle", "eunoe-quote" }) do

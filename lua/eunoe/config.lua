@@ -172,7 +172,8 @@ local KEY = opt(function(v)
 end, "a key (string) or false")
 
 -- What each option may be. A table with `fields` is a group of options;
--- `or_false` lets the whole group be `false`.
+-- `or_false` lets the whole group be `false`. Every option is here, also
+-- those whose default is nil.
 local SCHEMA = {
   turns = opt(whole, "nil or a positive whole number"),
   view = {
@@ -212,6 +213,8 @@ local SCHEMA = {
     },
   },
 }
+
+M.SCHEMA = SCHEMA
 
 -- Options of earlier releases, and what replaces them.
 local REPLACED = {
