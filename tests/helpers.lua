@@ -42,6 +42,7 @@ end
 --- keeps between openings.
 function M.reset()
   local state = require("eunoe.state")
+  vim.cmd("silent! tabonly!")
   vim.cmd("silent! only")
   vim.cmd("enew!")
   for buf in pairs(state.bufs) do

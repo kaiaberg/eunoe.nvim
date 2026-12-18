@@ -139,6 +139,10 @@ local function reload()
   M.open()
 end
 
+-- Counts the calls of `open()`. Loads finish in any order: one that a
+-- later `open()` overtook draws nothing.
+local opening = 0
+
 --- Open (or refresh) the conversation split.
 ---@param opts { all: boolean?, parent: boolean?, focus: boolean? }?
 function M.open(opts)
@@ -146,19 +150,34 @@ function M.open(opts)
   if opts.all ~= nil then
     showing_all = opts.all
   end
+  opening = opening + 1
+  local this, tab = opening, vim.api.nvim_get_current_tabpage()
   M.load(function(s, turns)
+    if this ~= opening or not vim.api.nvim_tabpage_is_valid(tab) then
+      return
+    end
     local options = config.options
     local reader = require("eunoe.readers").get(s.reader) or {}
     local focus = opts.focus
     if focus == nil then
       focus = options.view.focus
     end
-    require("eunoe.view").show({
-      turns = newest(turns, not showing_all and options.turns or nil),
-      total = #turns,
-      session = { reader = s.reader, id = s.id, label = reader.label, transcript = s.transcript },
-      speakers = speakers(s.reader, reader),
-    }, { focus = focus, reload = reload })
+    -- The split opens in the tab it was asked for, even if the user has
+    -- moved on to another while it loaded; then it doesn't take the focus.
+    local here = tab == vim.api.nvim_get_current_tabpage()
+    local function show()
+      require("eunoe.view").show({
+        turns = newest(turns, not showing_all and options.turns or nil),
+        total = #turns,
+        session = { reader = s.reader, id = s.id, label = reader.label, transcript = s.transcript },
+        speakers = speakers(s.reader, reader),
+      }, { focus = focus and here, reload = reload })
+    end
+    if here then
+      show()
+    else
+      vim.api.nvim_win_call(vim.api.nvim_tabpage_get_win(tab), show)
+    end
   end, { parent = opts.parent })
 end
 
