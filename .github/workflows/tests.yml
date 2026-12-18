@@ -12,13 +12,18 @@ concurrency:
 
 jobs:
   unit:
-    name: Neovim ${{ matrix.nvim }}
-    runs-on: ubuntu-latest
+    name: Neovim ${{ matrix.nvim }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         nvim: [v0.11.7, stable, nightly]
+        # Session discovery reads processes with ps, which differs on macOS.
+        include:
+          - os: macos-latest
+            nvim: stable
     steps:
       - uses: actions/checkout@v5
 
