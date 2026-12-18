@@ -232,6 +232,11 @@ local function active_chain(lines)
     if line:find("%S") then
       local ok, rec = pcall(vim.json.decode, line, DECODE_OPTS)
       if ok and type(rec) == "table" then
+        -- Everything below reads `rec.message` as a table or nil: a record
+        -- of an unexpected shape loses its message, not the transcript.
+        if type(rec.message) ~= "table" then
+          rec.message = nil
+        end
         stats.records = stats.records + 1
         local t = rec.type
         if type(t) == "string" and not KNOWN_TYPES[t] then

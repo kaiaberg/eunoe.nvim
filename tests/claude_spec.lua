@@ -86,6 +86,17 @@ return {
     })
     h.eq(pairs_of(turns), { { nil, "Orphan" } })
   end,
+  ["a message that isn't an object costs only its record"] = function()
+    for _, bad in ipairs({ "true", "42", '"text"', "[1,2]" }) do
+      local turns = claude.parse({
+        '{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"Hi"}}',
+        '{"type":"assistant","uuid":"r1","parentUuid":"u1","message":{"content":[{"type":"text","text":"Yo"}]}}',
+        '{"type":"assistant","uuid":"r2","parentUuid":"r1","message":' .. bad .. "}",
+        '{"type":"user","uuid":"u2","parentUuid":"r2","message":' .. bad .. "}",
+      })
+      h.eq(pairs_of(turns), { { "Hi", "Yo" } }, bad)
+    end
+  end,
   ["a parentUuid cycle doesn't hang"] = function()
     local turns = claude.parse({
       '{"type":"user","uuid":"a","parentUuid":"b","message":{"content":"A"}}',
